@@ -220,3 +220,6 @@ __marimo__/
 # Scraper output
 data/*.csv
 data/run_*/
+data/seen.db
+data/resumes/*.md
+

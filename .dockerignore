@@ -1,8 +1,10 @@
 .git
 .gitignore
 .claude
+.beads
 data
 __pycache__
 *.pyc
-*.md
+PLAN.md
+README.md
 LICENSE

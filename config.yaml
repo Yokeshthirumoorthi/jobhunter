@@ -1,0 +1,28 @@
+search:
+  term: "engineering manager"
+  locations: ["United States", "Canada"]
+  sites: ["linkedin", "indeed", "glassdoor"]
+  results_per_location: 10
+  hours_old: 72
+
+scrape:
+  mode: "new"        # "new" filters jobs_new against seen.db; "all" treats every row as new
+
+output:
+  write_markdown: true   # mirror jobs.jsonl into md/<seniority>/<location>/
+
+analyze:
+  resume: "data/resumes/resume.md"
+  embedding_model: "BAAI/bge-small-en-v1.5"
+  coverage_threshold: 0.6
+  kmeans_k_range: [4, 10]
+  report_top_n_jobs: 5
+  report_top_n_themes: 5
+  report_top_n_phrases: 10
+
+seniority_buckets:
+  - { name: vp,             pattern: "\\bvp\\b|vice president" }
+  - { name: head,           pattern: "head of" }
+  - { name: director,       pattern: "director" }
+  - { name: senior-manager, pattern: "senior|\\bsr\\.|principal|staff" }
+  - { name: manager,        pattern: "manager|lead" }
