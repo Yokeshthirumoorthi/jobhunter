@@ -17,7 +17,7 @@ RUN python -c "import nltk; nltk.download('punkt_tab', quiet=True); nltk.downloa
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY scraper.py analyze.py config_loader.py ./
+COPY scraper.py analyze.py config_loader.py jsonl_writer.py ./
 COPY tests/ ./tests/
 
 RUN mkdir -p /app/data

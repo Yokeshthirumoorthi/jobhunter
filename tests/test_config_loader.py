@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pydantic import ValidationError  # noqa: E402
 
-from config_loader import Config, SeniorityBucket, load_config  # noqa: E402
+from config_loader import Config, load_config  # noqa: E402
 
 # base.yaml — everything except search.term (a profile must supply it).
 BASE = {
@@ -19,7 +19,6 @@ BASE = {
         "hours_old": 72,
     },
     "scrape": {"mode": "new"},
-    "output": {"write_markdown": True},
     "analyze": {
         "resume": "data/resumes/resume.md",
         "embedding_model": "BAAI/bge-small-en-v1.5",
@@ -32,10 +31,6 @@ BASE = {
         "llm_model": "anthropic/claude-3.5-haiku",
         "boilerplate_patterns": ["sponsorship", "background check"],
     },
-    "seniority_buckets": [
-        {"name": "vp", "pattern": r"\bvp\b"},
-        {"name": "manager", "pattern": "manager|lead"},
-    ],
 }
 PROFILE = {"search": {"term": "ai engineering manager"}}
 
@@ -100,8 +95,3 @@ def test_unknown_key_rejected(tmp_path):
 def test_unsafe_profile_name_rejected(tmp_path):
     with pytest.raises(ValueError):
         load_config(make_dir(tmp_path), "../base")
-
-
-def test_seniority_buckets_typed(tmp_path):
-    cfg = load_config(make_dir(tmp_path), "manager")
-    assert all(isinstance(b, SeniorityBucket) for b in cfg.seniority_buckets)

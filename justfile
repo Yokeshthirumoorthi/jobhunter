@@ -23,6 +23,7 @@ scrape profile:
       -v "$(pwd)/config:/app/config:ro" \
       -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
       -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
+      -v "$(pwd)/jsonl_writer.py:/app/jsonl_writer.py:ro" \
       jobhunter scraper.py --profile {{profile}}
 
 # Run gap analysis for a profile, e.g.  just analyze ai_engineer_manager
@@ -45,6 +46,7 @@ test:
       -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
       -v "$(pwd)/analyze.py:/app/analyze.py:ro" \
       -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
+      -v "$(pwd)/jsonl_writer.py:/app/jsonl_writer.py:ro" \
       -v "$(pwd)/tests:/app/tests:ro" \
       jobhunter -m pytest tests/ -q
 

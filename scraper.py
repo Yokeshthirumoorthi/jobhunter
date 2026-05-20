@@ -1,6 +1,4 @@
 import argparse
-import json
-import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -9,128 +7,14 @@ from pathlib import Path
 import pandas as pd
 from jobspy import scrape_jobs
 
-from config_loader import SeniorityBucket, load_config
+from config_loader import load_config
+from jsonl_writer import to_json_scalar, write_jsonl
 
 CONFIG_DIR = Path("/app/config")
 OUTPUT_DIR = Path("/app/data")
 SEEN_DB = OUTPUT_DIR / "seen.db"
 
 # To bypass LinkedIn rate-limits, pass proxies=["http://user:pass@host:port", ...] to scrape_jobs.
-
-FRONT_MATTER_FIELDS = [
-    "title",
-    "company",
-    "location",
-    "search_location",
-    "job_url",
-    "job_url_direct",
-    "site",
-    "date_posted",
-    "job_type",
-    "is_remote",
-    "min_amount",
-    "max_amount",
-    "currency",
-    "interval",
-    "company_industry",
-    "company_url",
-]
-
-
-def slugify(value: str, max_len: int = 60) -> str:
-    value = re.sub(r"[^\w\s-]", "", value or "").strip().lower()
-    value = re.sub(r"[\s_-]+", "-", value)
-    return (value or "job")[:max_len].strip("-")
-
-
-def bucket_seniority(title: str, buckets: list[SeniorityBucket]) -> str:
-    """First regex match wins; falls back to 'other'."""
-    text = (title or "").lower()
-    for bucket in buckets:
-        if re.search(bucket.pattern, text):
-            return bucket.name
-    return "other"
-
-
-def _is_missing(v) -> bool:
-    if v is None:
-        return True
-    try:
-        return bool(pd.isna(v))
-    except (TypeError, ValueError):
-        return False
-
-
-def _json_safe(v):
-    if _is_missing(v):
-        return None
-    if isinstance(v, (pd.Timestamp, datetime)):
-        return v.isoformat()
-    if isinstance(v, (str, bool, int)):
-        return v
-    if isinstance(v, float):
-        return v
-    return str(v)
-
-
-def yaml_value(v) -> str:
-    if _is_missing(v):
-        return '""'
-    s = str(v).replace('"', '\\"')
-    return f'"{s}"'
-
-
-def write_jsonl(df: pd.DataFrame, path: Path) -> None:
-    with path.open("w", encoding="utf-8") as f:
-        for _, row in df.iterrows():
-            obj = {col: _json_safe(val) for col, val in row.items()}
-            f.write(json.dumps(obj, ensure_ascii=False) + "\n")
-
-
-def write_job_md(row: pd.Series, out_dir: Path) -> Path:
-    company = slugify(str(row.get("company", "")))
-    title = slugify(str(row.get("title", "")))
-    job_id = str(row.get("id", "")) or slugify(str(row.get("job_url", "")))[-12:]
-    filename = f"{company}__{title}__{job_id}.md"
-    path = out_dir / filename
-
-    lines = ["---"]
-    for field in FRONT_MATTER_FIELDS:
-        if field in row.index:
-            lines.append(f"{field}: {yaml_value(row[field])}")
-    lines.append("---")
-    lines.append("")
-    lines.append(f"# {row.get('title', '')} — {row.get('company', '')}")
-    lines.append("")
-    lines.append(f"**Location:** {row.get('location', '')}  ")
-    lines.append(f"**Posted:** {row.get('date_posted', '')}  ")
-    url = row.get("job_url", "")
-    if url:
-        lines.append(f"**Link:** [{url}]({url})")
-    lines.append("")
-    desc = row.get("description", "")
-    if isinstance(desc, str) and desc.strip():
-        lines.append("## Description")
-        lines.append("")
-        lines.append(desc.strip())
-        lines.append("")
-
-    path.write_text("\n".join(lines), encoding="utf-8")
-    return path
-
-
-def write_markdown_view(jobs: pd.DataFrame, run_dir: Path, buckets: list[SeniorityBucket]) -> int:
-    """Optional human-browseable view: md/<seniority>/<location>/<file>.md."""
-    md_root = run_dir / "md"
-    count = 0
-    for _, row in jobs.iterrows():
-        seniority = bucket_seniority(str(row.get("title", "")), buckets)
-        location = slugify(str(row.get("search_location", ""))) or "unknown"
-        out_dir = md_root / seniority / location
-        out_dir.mkdir(parents=True, exist_ok=True)
-        write_job_md(row, out_dir)
-        count += 1
-    return count
 
 
 def init_seen_db(path: Path) -> sqlite3.Connection:
@@ -160,9 +44,9 @@ def upsert_seen(con: sqlite3.Connection, jobs: pd.DataFrame, run_id: str, now_is
             now_iso,
             now_iso,
             run_id,
-            _json_safe(r.get("title")),
-            _json_safe(r.get("company")),
-            _json_safe(r.get("site")),
+            to_json_scalar(r.get("title")),
+            to_json_scalar(r.get("company")),
+            to_json_scalar(r.get("site")),
         )
         for _, r in jobs.iterrows()
     ]
@@ -196,8 +80,6 @@ def main() -> None:
     results_per_location = search.results_per_location
     hours_old = search.hours_old
     mode = cfg.scrape.mode
-    write_md = cfg.output.write_markdown
-    buckets = cfg.seniority_buckets
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     frames = []
@@ -218,7 +100,7 @@ def main() -> None:
             frames.append(df)
 
     if not frames:
-        print("No jobs returned. Try again later, change sites in config.yaml, or add proxies.")
+        print("No jobs returned. Try again later, change sites in config/base.yaml, or add proxies.")
         return
 
     jobs = (
@@ -247,13 +129,9 @@ def main() -> None:
     write_jsonl(jobs, run_dir / "jobs.jsonl")
     write_jsonl(delta, run_dir / "jobs_new.jsonl")
 
-    md_count = write_markdown_view(jobs, run_dir, buckets) if write_md else 0
-
     print(f"Run {run_id}: {len(jobs)} jobs total, {len(jobs_new)} new since last run (mode={mode}).")
     print(f"  jobs.jsonl      -> {len(jobs)} rows")
     print(f"  jobs_new.jsonl  -> {len(delta)} rows")
-    if write_md:
-        print(f"  md/ view        -> {md_count} files under {run_dir / 'md'}")
 
 
 if __name__ == "__main__":

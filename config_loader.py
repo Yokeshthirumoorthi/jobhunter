@@ -27,10 +27,6 @@ class ScrapeConfig(_Strict):
     mode: Literal["new", "all"]
 
 
-class OutputConfig(_Strict):
-    write_markdown: bool
-
-
 class AnalyzeConfig(_Strict):
     resume: str
     embedding_model: str
@@ -44,17 +40,10 @@ class AnalyzeConfig(_Strict):
     boilerplate_patterns: list[str]
 
 
-class SeniorityBucket(_Strict):
-    name: str
-    pattern: str
-
-
 class Config(_Strict):
     search: SearchConfig
     scrape: ScrapeConfig
-    output: OutputConfig
     analyze: AnalyzeConfig
-    seniority_buckets: list[SeniorityBucket]
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

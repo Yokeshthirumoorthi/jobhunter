@@ -9,9 +9,6 @@ search:
 scrape:
   mode: "new"        # "new" filters jobs_new against seen.db; "all" treats every row as new
 
-output:
-  write_markdown: true   # mirror jobs.jsonl into md/<seniority>/<location>/
-
 analyze:
   resume: "data/resumes/resume.md"
   embedding_model: "BAAI/bge-small-en-v1.5"
@@ -48,10 +45,3 @@ analyze:
     - '(office or a remote|remote or a? ?office) location'
     - 'you are encouraged to apply'
     - 'if you meet these requirements'
-
-seniority_buckets:
-  - { name: vp,             pattern: "\\bvp\\b|vice president" }
-  - { name: head,           pattern: "head of" }
-  - { name: director,       pattern: "director" }
-  - { name: senior-manager, pattern: "senior|\\bsr\\.|principal|staff" }
-  - { name: manager,        pattern: "manager|lead" }

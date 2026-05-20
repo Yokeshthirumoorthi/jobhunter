@@ -37,7 +37,7 @@ just all ai_engineer_manager        # clean + scrape + analyze
 | Recipe | What it does |
 | --- | --- |
 | `just build` | Build the `jobhunter` Docker image |
-| `just scrape <profile>` | Scrape jobs → `data/run_<ts>/jobs.jsonl` (+ markdown view) |
+| `just scrape <profile>` | Scrape jobs → `data/run_<ts>/jobs.jsonl` + `jobs_new.jsonl` |
 | `just analyze <profile>` | Resume gap analysis → `gaps.csv`, `coverage.csv`, `themes.csv`, `report.md` |
 | `just fresh <profile>` | `clean` + `scrape` |
 | `just all <profile>` | `clean` + `scrape` + `analyze` |
@@ -52,7 +52,7 @@ The `config/` folder is bind-mounted at run time, so edits take effect without
 a rebuild. It is **layered**:
 
 - `config/base.yaml` — shared defaults: sites, locations, thresholds,
-  `seniority_buckets`, `boilerplate_patterns`, the embedding/LLM settings, …
+  `boilerplate_patterns`, the embedding/LLM settings, …
 - `config/<profile>.yaml` — a small per-role override file, e.g.
   `ai_engineer_manager.yaml` or `applied_ai_engineer.yaml`.
 
@@ -93,7 +93,6 @@ Add a new target role by dropping another file into `config/` and running
 | `coverage.csv` | Per-job fit: % of JD sentences covered by your resume |
 | `themes.csv` | Clustered JD themes, with how many jobs mention each and your resume's coverage |
 | `report.md` | Actionable summary: best-fit jobs, leverage gaps, phrases to add |
-| `md/` | Optional human-browseable view: `<seniority>/<location>/<job>.md` |
 
 `data/seen.db` (SQLite) tracks every job URL across runs so re-runs don't
 re-surface the same postings.
