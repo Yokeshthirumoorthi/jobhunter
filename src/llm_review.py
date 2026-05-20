@@ -1,0 +1,79 @@
+"""Optional LLM finishing pass — curate phrases and label themes via OpenRouter.
+
+Never lets the LLM break the pipeline: any failure returns None and the caller
+falls back to the algorithmic output.
+"""
+
+import json
+import os
+import sys
+
+from config_loader import AnalyzeConfig
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def llm_enabled(analyze_cfg: AnalyzeConfig) -> bool:
+    """True only when the LLM review is enabled in config AND an API key is set."""
+    return bool(analyze_cfg.llm_review) and bool(os.environ.get("OPENROUTER_API_KEY"))
+
+
+def llm_review(
+    candidates: list[str],
+    theme_inputs: list[dict],
+    context: dict,
+    model: str,
+) -> dict | None:
+    """One OpenRouter call: curate phrases + label themes. Returns None on any failure."""
+    try:
+        from openai import OpenAI
+    except ImportError:
+        print("LLM review enabled but `openai` not installed; "
+              "using algorithmic output.", file=sys.stderr)
+        return None
+
+    themes_block = "\n".join(
+        f"- Theme {t['id']}: {t['representative']}"
+        + "".join(f"\n    e.g. {ex}" for ex in t.get("examples", []))
+        for t in theme_inputs
+    )
+    candidates_block = "\n".join(f"- {c}" for c in candidates) or "(none)"
+    prompt = (
+        f"You are reviewing keyword phrases and theme summaries extracted from "
+        f"{context['n_jobs']} \"{context['search_term']}\" job descriptions. The goal "
+        f"is to help a candidate tailor their resume to this role.\n\n"
+        f"CANDIDATE PHRASES (raw, noisy — extracted by a keyword algorithm):\n"
+        f"{candidates_block}\n\n"
+        f"THEMES (raw representative sentences from clustering):\n{themes_block}\n\n"
+        f"Tasks:\n"
+        f"1. From the candidate phrases, keep ONLY genuine skills, technologies, and "
+        f"responsibilities relevant to the role. Drop company names, city/location "
+        f"names, legal/EEO/application boilerplate, and generic filler. Return up to "
+        f"{context['top_phrases']} phrases, most useful first.\n"
+        f"2. For each theme, write a concise skill label of 3-7 words capturing the "
+        f"underlying responsibility or skill area — not the raw sentence.\n\n"
+        f"Respond with ONLY a JSON object of the form: "
+        f'{{"phrases": ["phrase", ...], '
+        f'"themes": [{{"id": <int>, "label": "<short label>"}}, ...]}}'
+    )
+
+    try:
+        client = OpenAI(
+            base_url=OPENROUTER_BASE_URL,
+            api_key=os.environ["OPENROUTER_API_KEY"],
+        )
+        resp = client.chat.completions.create(
+            model=model,
+            max_tokens=2048,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+        )
+        data = json.loads(resp.choices[0].message.content)
+        return {
+            "phrases": [str(p) for p in data.get("phrases", []) if str(p).strip()],
+            "labels": {int(t["id"]): str(t["label"]) for t in data.get("themes", [])},
+        }
+    except Exception as exc:  # noqa: BLE001 — never let the LLM break the pipeline
+        print(f"LLM review failed ({type(exc).__name__}: {exc}); "
+              "using algorithmic output.", file=sys.stderr)
+        return None

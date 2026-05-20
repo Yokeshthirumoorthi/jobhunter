@@ -17,10 +17,10 @@ RUN python -c "import nltk; nltk.download('punkt_tab', quiet=True); nltk.downloa
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src/*.py ./
+COPY src/ ./src/
 COPY tests/ ./tests/
 
 RUN mkdir -p /app/data
 
 ENTRYPOINT ["python"]
-CMD ["scraper.py"]
+CMD ["src/scraper.py"]
