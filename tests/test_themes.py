@@ -2,7 +2,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -26,7 +25,6 @@ def test_rank_themes_orders_by_leverage_and_truncates():
 
 
 def test_choose_cluster_count_finds_two_obvious_clusters():
-    pytest.importorskip("sklearn")
     rng = np.random.default_rng(0)
     cluster_a = rng.normal(0.0, 0.01, size=(15, 4)) + np.array([1.0, 0, 0, 0])
     cluster_b = rng.normal(0.0, 0.01, size=(15, 4)) + np.array([0, 1.0, 0, 0])
@@ -35,7 +33,6 @@ def test_choose_cluster_count_finds_two_obvious_clusters():
 
 
 def test_compute_themes_returns_theme_models():
-    pytest.importorskip("sklearn")
     rng = np.random.default_rng(1)
     jd = JdSentenceSet(
         texts=[f"sentence number {i}" for i in range(20)],

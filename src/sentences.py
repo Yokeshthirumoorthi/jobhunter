@@ -7,6 +7,7 @@ sentences with their embeddings/similarity as a `JdSentenceSet`.
 import re
 from dataclasses import dataclass
 
+import nltk
 import numpy as np
 
 from models import JobPosting
@@ -23,8 +24,6 @@ _DANGLING_TAIL = re.compile(
 
 def split_sentences(text: str) -> list[str]:
     """Split on newlines (markdown bullets) then nltk-tokenize each line."""
-    import nltk
-
     out: list[str] = []
     for raw_line in (text or "").splitlines():
         line = _BULLET_PREFIX.sub("", raw_line).strip()

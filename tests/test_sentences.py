@@ -2,7 +2,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -45,7 +44,6 @@ def test_without_boilerplate_filters_every_aligned_array():
 
 
 def test_split_sentences_strips_bullets_and_keeps_long_lines():
-    pytest.importorskip("nltk")
     resume = "- Led a platform team of twelve engineers.\n- Shipped it."
     sentences = split_sentences(resume)
     assert "Led a platform team of twelve engineers." in sentences
@@ -53,7 +51,6 @@ def test_split_sentences_strips_bullets_and_keeps_long_lines():
 
 
 def test_build_jd_sentences_tracks_the_source_job():
-    pytest.importorskip("nltk")
     jobs = [JobPosting(description="Own the roadmap for our growing data platform."),
             JobPosting(description="")]
     jd_texts, jd_job_index = build_jd_sentences(jobs)

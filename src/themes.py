@@ -1,6 +1,8 @@
 """Cluster JD sentences into themes (KMeans) and rank them by leverage."""
 
 import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
 
 from models import JobPosting, Theme
 from sentences import JdSentenceSet
@@ -13,9 +15,6 @@ THEME_FIELDS = ["theme_id", "label", "representative", "n_sentences",
 def choose_cluster_count(embeddings: np.ndarray, k_range: list[int]) -> int:
     """Pick the KMeans cluster count: sweep k_min..k_max and keep whichever k
     scores the best silhouette. Small inputs fall back to n // 2."""
-    from sklearn.cluster import KMeans
-    from sklearn.metrics import silhouette_score
-
     n = len(embeddings)
     k_min, k_max_cfg = k_range[0], k_range[1]
     k_max = min(k_max_cfg, max(k_min, n // 3))
@@ -37,8 +36,6 @@ def compute_themes(jd: JdSentenceSet, jobs: list[JobPosting],
                    k_range: list[int]) -> list[Theme]:
     """Cluster the JD sentences into themes. Each Theme carries `members`
     (indices into jd.texts); themes are sorted by job count, most jobs first."""
-    from sklearn.cluster import KMeans
-
     n = len(jd.texts)
     if n < 2:
         return []

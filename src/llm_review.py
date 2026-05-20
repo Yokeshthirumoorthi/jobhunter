@@ -8,6 +8,8 @@ import json
 import os
 import sys
 
+from openai import OpenAI
+
 from config_loader import AnalyzeConfig
 from models import LlmContext, LlmReview, ThemeInput
 
@@ -19,27 +21,16 @@ def llm_enabled(analyze_cfg: AnalyzeConfig) -> bool:
     return bool(analyze_cfg.llm_review) and bool(os.environ.get("OPENROUTER_API_KEY"))
 
 
-def llm_review(
-    candidates: list[str],
-    theme_inputs: list[ThemeInput],
-    context: LlmContext,
-    model: str,
-) -> LlmReview | None:
-    """One OpenRouter call: curate phrases + label themes. Returns None on any failure."""
-    try:
-        from openai import OpenAI
-    except ImportError:
-        print("LLM review enabled but `openai` not installed; "
-              "using algorithmic output.", file=sys.stderr)
-        return None
-
+def _review_prompt(candidates: list[str], theme_inputs: list[ThemeInput],
+                   context: LlmContext) -> str:
+    """The OpenRouter prompt: raw candidate phrases + clustered themes to curate."""
     themes_block = "\n".join(
         f"- Theme {t.id}: {t.representative}"
         + "".join(f"\n    e.g. {ex}" for ex in t.examples)
         for t in theme_inputs
     )
     candidates_block = "\n".join(f"- {c}" for c in candidates) or "(none)"
-    prompt = (
+    return (
         f"You are reviewing keyword phrases and theme summaries extracted from "
         f"{context.n_jobs} \"{context.search_term}\" job descriptions. The goal "
         f"is to help a candidate tailor their resume to this role.\n\n"
@@ -58,6 +49,14 @@ def llm_review(
         f'"themes": [{{"id": <int>, "label": "<short label>"}}, ...]}}'
     )
 
+
+def llm_review(
+    candidates: list[str],
+    theme_inputs: list[ThemeInput],
+    context: LlmContext,
+    model: str,
+) -> LlmReview | None:
+    """One OpenRouter call: curate phrases + label themes. Returns None on any failure."""
     try:
         client = OpenAI(
             base_url=OPENROUTER_BASE_URL,
@@ -66,7 +65,8 @@ def llm_review(
         resp = client.chat.completions.create(
             model=model,
             max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user",
+                       "content": _review_prompt(candidates, theme_inputs, context)}],
             response_format={"type": "json_object"},
         )
         data = json.loads(resp.choices[0].message.content)

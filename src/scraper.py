@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+from jobspy import scrape_jobs
 
 from config_loader import SearchConfig, load_config
 from jsonl_io import seen_job_urls, write_jsonl
@@ -17,8 +18,6 @@ OUTPUT_DIR = Path("/app/data")
 def scrape_jobs_for_search(search: SearchConfig) -> pd.DataFrame:
     """Scrape every site/location in the search config into one DataFrame,
     deduplicated by job_url. Empty DataFrame when nothing was returned."""
-    from jobspy import scrape_jobs
-
     per_location_frames: list[pd.DataFrame] = []
     for location in search.locations:
         print(f"Scraping {search.sites}: {search.term!r} in {location}...", flush=True)

@@ -2,6 +2,8 @@
 
 import re
 
+import yake
+
 _GENERIC_TOKENS = {
     "experience", "role", "team", "teams", "work", "year", "years", "skill",
     "skills", "ability", "strong", "related", "duties", "project", "projects",
@@ -16,8 +18,6 @@ def tokens(text: str) -> set[str]:
 
 def phrase_candidates(text: str, pool_size: int = 40) -> list[str]:
     """Raw multi-word YAKE candidates — the pool the LLM reviewer curates from."""
-    import yake
-
     extractor = yake.KeywordExtractor(n=3, top=pool_size)
     out: list[str] = []
     seen: set[str] = set()
