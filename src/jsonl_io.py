@@ -38,16 +38,12 @@ def to_json_scalar(value: object) -> JsonScalar:
     return str(value)
 
 
-def to_record(row: pd.Series) -> JobRecord:
-    """Convert a scraped-job row into a JSON-safe record."""
-    return {str(col): to_json_scalar(val) for col, val in row.items()}
-
-
 def write_jsonl(df: pd.DataFrame, path: Path) -> None:
-    """Write each DataFrame row as one JSON object line to path."""
+    """Write each DataFrame row to `path` as one JSON object per line."""
     with path.open("w", encoding="utf-8") as f:
         for _, row in df.iterrows():
-            f.write(json.dumps(to_record(row), ensure_ascii=False) + "\n")
+            record = {str(col): to_json_scalar(val) for col, val in row.items()}
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def read_jsonl(path: Path) -> list[JobRecord]:

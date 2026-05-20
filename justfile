@@ -19,9 +19,9 @@ scrape profile:
     docker run --rm \
       -v "$(pwd)/data:/app/data" \
       -v "$(pwd)/config:/app/config:ro" \
-      -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
-      -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
-      -v "$(pwd)/jsonl_io.py:/app/jsonl_io.py:ro" \
+      -v "$(pwd)/src/scraper.py:/app/scraper.py:ro" \
+      -v "$(pwd)/src/config_loader.py:/app/config_loader.py:ro" \
+      -v "$(pwd)/src/jsonl_io.py:/app/jsonl_io.py:ro" \
       jobhunter scraper.py --profile {{profile}}
 
 # Run gap analysis for a profile, e.g.  just analyze ai_engineer_manager
@@ -30,8 +30,8 @@ analyze profile:
       -e OPENROUTER_API_KEY \
       -v "$(pwd)/data:/app/data" \
       -v "$(pwd)/config:/app/config:ro" \
-      -v "$(pwd)/analyze.py:/app/analyze.py:ro" \
-      -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
+      -v "$(pwd)/src/analyze.py:/app/analyze.py:ro" \
+      -v "$(pwd)/src/config_loader.py:/app/config_loader.py:ro" \
       jobhunter analyze.py --profile {{profile}}
 
 fresh profile: clean (scrape profile)
@@ -41,10 +41,10 @@ all profile: clean (scrape profile) (analyze profile)
 test:
     docker run --rm \
       -v "$(pwd)/config:/app/config:ro" \
-      -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
-      -v "$(pwd)/analyze.py:/app/analyze.py:ro" \
-      -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
-      -v "$(pwd)/jsonl_io.py:/app/jsonl_io.py:ro" \
+      -v "$(pwd)/src/scraper.py:/app/scraper.py:ro" \
+      -v "$(pwd)/src/analyze.py:/app/analyze.py:ro" \
+      -v "$(pwd)/src/config_loader.py:/app/config_loader.py:ro" \
+      -v "$(pwd)/src/jsonl_io.py:/app/jsonl_io.py:ro" \
       -v "$(pwd)/tests:/app/tests:ro" \
       jobhunter -m pytest tests/ -q
 

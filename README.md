@@ -119,5 +119,5 @@ pass. `analyze.llm_model` accepts any OpenRouter model slug (default
 - **LinkedIn rate-limits** unauthenticated scraping aggressively. Scraping
   multiple sites (`search.sites`) means one site getting blocked degrades
   gracefully instead of zeroing out the run. To push through a block, add
-  `proxies=[...]` to the `scrape_jobs` call in `scraper.py`.
+  `proxies=[...]` to the `scrape_jobs` call in `src/scraper.py`.
 - `results_per_location` is a target, not a guarantee — actual counts vary.

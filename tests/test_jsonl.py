@@ -5,13 +5,12 @@ from pathlib import Path
 
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from jsonl_io import (  # noqa: E402
     read_jsonl,
     seen_job_urls,
     to_json_scalar,
-    to_record,
     write_jsonl,
 )
 
@@ -40,11 +39,6 @@ def test_to_json_scalar_other_becomes_str():
     assert to_json_scalar(["a", "b"]) == "['a', 'b']"
 
 
-def test_to_record_converts_every_column():
-    row = pd.Series({"title": "Eng Mgr", "min_amount": float("nan"), "is_remote": True})
-    assert to_record(row) == {"title": "Eng Mgr", "min_amount": None, "is_remote": True}
-
-
 def test_write_jsonl_roundtrip(tmp_path):
     df = pd.DataFrame([
         {"job_url": "u1", "title": "A", "min_amount": 100.0},
@@ -52,10 +46,12 @@ def test_write_jsonl_roundtrip(tmp_path):
     ])
     path = tmp_path / "jobs.jsonl"
     write_jsonl(df, path)
-    lines = path.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 2
-    assert json.loads(lines[0]) == {"job_url": "u1", "title": "A", "min_amount": 100.0}
-    assert json.loads(lines[1])["min_amount"] is None
+    records = read_jsonl(path)
+    # every column survives the roundtrip; NaN cells become None.
+    assert records == [
+        {"job_url": "u1", "title": "A", "min_amount": 100.0},
+        {"job_url": "u2", "title": "B", "min_amount": None},
+    ]
 
 
 def test_write_jsonl_empty_df(tmp_path):
