@@ -29,7 +29,9 @@ fresh: clean scrape
 all: clean scrape analyze
 
 test: build
-    docker run --rm jobhunter -m pytest tests/ -q
+    docker run --rm \
+      -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
+      jobhunter -m pytest tests/ -q
 
 test-fast:
     pytest tests/ -q
