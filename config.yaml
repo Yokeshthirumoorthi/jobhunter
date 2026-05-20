@@ -19,6 +19,25 @@ analyze:
   report_top_n_jobs: 5
   report_top_n_themes: 5
   report_top_n_phrases: 10
+  boilerplate_patterns:        # case-insensitive regex; a match drops the JD sentence
+    - 'reasonable accommodation'
+    - 'equal[\s-]opportunity'
+    - '\be-?verify\b'
+    - 'without regard to (race|sex|gender|religion|age|national)'
+    - 'protected veteran'
+    - 'disability status'
+    - 'sponsorship'
+    - 'work authorization'
+    - 'visa (status|sponsor)'
+    - 'background check'
+    - 'drug (screen|test)'
+    - '(compensation|salary|pay) range'
+    - 'base (pay|salary)'
+    - 'benefits (include|package)'
+    - 'comprehensive benefits'
+    - 'we are an? .*employer'
+    - 'applicants? will receive consideration'
+    - 'click (here )?to apply'
 
 seniority_buckets:
   - { name: vp,             pattern: "\\bvp\\b|vice president" }

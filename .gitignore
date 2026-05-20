@@ -223,3 +223,6 @@ data/run_*/
 data/seen.db
 data/resumes/*.md
 
+# Beads issue tracker (local-only)
+.beads/
+

@@ -20,6 +20,29 @@ CONFIG_PATH = Path("/app/config.yaml")
 DATA_DIR = Path("/app/data")
 APP_ROOT = Path("/app")
 
+# JD boilerplate — EEO / legal / benefits lines that pollute theme clustering.
+# Case-insensitive regex; a match drops the sentence from theme/report analysis.
+DEFAULT_BOILERPLATE = [
+    r"reasonable accommodation",
+    r"equal[\s-]opportunity",
+    r"\be-?verify\b",
+    r"without regard to (race|sex|gender|religion|age|national)",
+    r"protected veteran",
+    r"disability status",
+    r"sponsorship",
+    r"work authorization",
+    r"visa (status|sponsor)",
+    r"background check",
+    r"drug (screen|test)",
+    r"(compensation|salary|pay) range",
+    r"base (pay|salary)",
+    r"benefits (include|package)",
+    r"comprehensive benefits",
+    r"we are an? .*employer",
+    r"applicants? will receive consideration",
+    r"click (here )?to apply",
+]
+
 DEFAULTS = {
     "analyze": {
         "resume": "data/resumes/resume.md",
@@ -29,10 +52,16 @@ DEFAULTS = {
         "report_top_n_jobs": 5,
         "report_top_n_themes": 5,
         "report_top_n_phrases": 10,
+        "boilerplate_patterns": DEFAULT_BOILERPLATE,
     },
 }
 
 MIN_SENTENCE_TOKENS = 4
+
+# Sentences ending on a function word are split artifacts ("We are looking for an").
+_DANGLING_TAIL = re.compile(
+    r"\b(a|an|the|and|or|of|to|with|for|in|on|at|as|by|is|are|we)\s*$"
+)
 
 
 # --------------------------------------------------------------------------- IO
@@ -107,6 +136,14 @@ def build_jd_sentences(jobs: list[dict]) -> tuple[list[str], list[int]]:
             sentences.append(sent)
             job_idx.append(i)
     return sentences, job_idx
+
+
+def is_boilerplate(sentence: str, patterns: list[str]) -> bool:
+    """True for EEO/legal/benefits lines and dangling split fragments."""
+    s = sentence.lower().strip()
+    if _DANGLING_TAIL.search(s):
+        return True
+    return any(re.search(p, s) for p in patterns)
 
 
 # ------------------------------------------------------------------ embedding
@@ -271,16 +308,26 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", (text or "").lower()))
 
 
+_GENERIC_TOKENS = {
+    "experience", "role", "team", "teams", "work", "year", "years", "skill",
+    "skills", "ability", "strong", "related", "duties", "project", "projects",
+    "knowledge", "good", "excellent", "required", "preferred", "plus",
+}
+
+
 def extract_phrases(text: str, top_n: int, stop_tokens: set[str]) -> list[str]:
+    """Multi-word domain phrases only; single words and all-generic phrases dropped."""
     import yake
 
-    extractor = yake.KeywordExtractor(n=3, top=max(top_n * 5, 20))
+    extractor = yake.KeywordExtractor(n=3, top=max(top_n * 8, 40))
     candidates = sorted(extractor.extract_keywords(text), key=lambda x: x[1])
     out: list[str] = []
     seen: set[str] = set()
     for phrase, _score in candidates:
         toks = _tokens(phrase)
-        if not toks or toks <= stop_tokens or phrase.lower() in seen:
+        if len(phrase.split()) < 2 or not toks or phrase.lower() in seen:
+            continue
+        if toks <= stop_tokens or toks <= _GENERIC_TOKENS:
             continue
         out.append(phrase)
         seen.add(phrase.lower())
@@ -298,6 +345,7 @@ def write_report(
     resume_sentences: list[str],
     cfg_analyze: dict,
     jobs: list[dict],
+    n_jd_total: int,
 ) -> None:
     top_jobs = cfg_analyze["report_top_n_jobs"]
     top_themes = cfg_analyze["report_top_n_themes"]
@@ -372,7 +420,9 @@ def write_report(
         f"- Sites: {', '.join(sites) or 'n/a'}",
         f"- Locations: {', '.join(locations) or 'n/a'}",
         f"- Jobs analyzed: {len(jobs)} (new this run: {n_new})",
-        f"- JD sentences: {len(jd_sentences)} | Resume sentences: {len(resume_sentences)}",
+        f"- JD sentences: {len(jd_sentences)} analyzed / {n_jd_total} total "
+        f"({n_jd_total - len(jd_sentences)} boilerplate filtered)",
+        f"- Resume sentences: {len(resume_sentences)}",
         f"- Embedding model: `{cfg_analyze['embedding_model']}`",
         f"- Coverage threshold: {cfg_analyze['coverage_threshold']}",
         "",
@@ -437,17 +487,27 @@ def main() -> None:
 
     sim = cosine_similarity(jd_emb, resume_emb)
 
+    # gaps.csv keeps every JD sentence; themes/report use the boilerplate-filtered set.
+    patterns = analyze["boilerplate_patterns"]
+    keep = [i for i, s in enumerate(jd_sentences) if not is_boilerplate(s, patterns)]
+    jd_sentences_f = [jd_sentences[i] for i in keep]
+    job_idx_f = [job_idx[i] for i in keep]
+    jd_emb_f = jd_emb[keep]
+    sim_f = sim[keep]
+    print(f"Boilerplate filter: {len(jd_sentences)} -> {len(jd_sentences_f)} "
+          f"JD sentences for theme analysis.", flush=True)
+
     write_gaps_csv(run_dir / "gaps.csv", jd_sentences, job_idx, jobs, resume_sentences, sim)
     coverage_rows = write_coverage_csv(
         run_dir / "coverage.csv", job_idx, jobs, sim, analyze["coverage_threshold"]
     )
     theme_rows = write_themes_csv(
-        run_dir / "themes.csv", jd_sentences, job_idx, jobs, jd_emb, sim,
+        run_dir / "themes.csv", jd_sentences_f, job_idx_f, jobs, jd_emb_f, sim_f,
         analyze["kmeans_k_range"],
     )
     write_report(
         run_dir / "report.md", run_dir, coverage_rows, theme_rows,
-        jd_sentences, resume_sentences, analyze, jobs,
+        jd_sentences_f, resume_sentences, analyze, jobs, len(jd_sentences),
     )
 
     print(f"Wrote gaps.csv, coverage.csv, themes.csv, report.md to {run_dir}")
