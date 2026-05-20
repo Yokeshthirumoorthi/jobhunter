@@ -15,49 +15,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
-import yaml
 
-CONFIG_PATH = Path("/app/config.yaml")
+from config_loader import AnalyzeConfig, load_config
+
+CONFIG_DIR = Path("/app/config")
 DATA_DIR = Path("/app/data")
 APP_ROOT = Path("/app")
-
-# JD boilerplate — EEO / legal / benefits lines that pollute theme clustering.
-# Case-insensitive regex; a match drops the sentence from theme/report analysis.
-DEFAULT_BOILERPLATE = [
-    r"reasonable accommodation",
-    r"equal[\s-]opportunity",
-    r"\be-?verify\b",
-    r"without regard to (race|sex|gender|religion|age|national)",
-    r"protected veteran",
-    r"disability status",
-    r"sponsorship",
-    r"work authorization",
-    r"visa (status|sponsor)",
-    r"background check",
-    r"drug (screen|test)",
-    r"(compensation|salary|pay) range",
-    r"base (pay|salary)",
-    r"benefits (include|package)",
-    r"comprehensive benefits",
-    r"we are an? .*employer",
-    r"applicants? will receive consideration",
-    r"click (here )?to apply",
-]
-
-DEFAULTS = {
-    "analyze": {
-        "resume": "data/resumes/resume.md",
-        "embedding_model": "BAAI/bge-small-en-v1.5",
-        "coverage_threshold": 0.6,
-        "kmeans_k_range": [4, 10],
-        "report_top_n_jobs": 5,
-        "report_top_n_themes": 5,
-        "report_top_n_phrases": 10,
-        "boilerplate_patterns": DEFAULT_BOILERPLATE,
-        "llm_review": False,
-        "llm_model": "anthropic/claude-3.5-haiku",
-    },
-}
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -70,16 +33,6 @@ _DANGLING_TAIL = re.compile(
 
 
 # --------------------------------------------------------------------------- IO
-
-def load_config(path: Path = CONFIG_PATH) -> dict:
-    if not path.exists():
-        return {"analyze": dict(DEFAULTS["analyze"])}
-    with path.open() as f:
-        loaded = yaml.safe_load(f) or {}
-    cfg = dict(loaded)
-    cfg["analyze"] = {**DEFAULTS["analyze"], **(loaded.get("analyze") or {})}
-    return cfg
-
 
 def find_run_dir(arg_run: str | None) -> Path | None:
     if arg_run:
@@ -371,8 +324,8 @@ def extract_phrases(text: str, top_n: int, stop_tokens: set[str]) -> list[str]:
     return out
 
 
-def llm_enabled(analyze_cfg: dict) -> bool:
-    return bool(analyze_cfg.get("llm_review")) and bool(os.environ.get("OPENROUTER_API_KEY"))
+def llm_enabled(analyze_cfg: AnalyzeConfig) -> bool:
+    return bool(analyze_cfg.llm_review) and bool(os.environ.get("OPENROUTER_API_KEY"))
 
 
 def llm_review(
@@ -443,13 +396,13 @@ def write_report(
     top_theme_rows: list[dict],
     jd_sentences: list[str],
     resume_sentences: list[str],
-    cfg_analyze: dict,
+    cfg_analyze: AnalyzeConfig,
     jobs: list[dict],
     n_jd_total: int,
     phrases: list[str],
     llm_note: str,
 ) -> None:
-    top_jobs = cfg_analyze["report_top_n_jobs"]
+    top_jobs = cfg_analyze.report_top_n_jobs
 
     lines: list[str] = ["# Resume Gap Report", ""]
 
@@ -511,8 +464,8 @@ def write_report(
         f"- JD sentences: {len(jd_sentences)} analyzed / {n_jd_total} total "
         f"({n_jd_total - len(jd_sentences)} boilerplate filtered)",
         f"- Resume sentences: {len(resume_sentences)}",
-        f"- Embedding model: `{cfg_analyze['embedding_model']}`",
-        f"- Coverage threshold: {cfg_analyze['coverage_threshold']}",
+        f"- Embedding model: `{cfg_analyze.embedding_model}`",
+        f"- Coverage threshold: {cfg_analyze.coverage_threshold}",
         f"- LLM review: {llm_note}",
         "",
     ]
@@ -532,10 +485,16 @@ def _write_csv(path: Path, rows: list[dict], fieldnames: list[str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Resume gap analysis")
     parser.add_argument("--run", help="run directory (default: newest data/run_*)")
+    parser.add_argument("--profile", required=True,
+                        help="config profile name (config/<profile>.yaml)")
     args = parser.parse_args()
 
-    cfg = load_config()
-    analyze = cfg["analyze"]
+    try:
+        cfg = load_config(CONFIG_DIR, args.profile)
+    except Exception as e:  # FileNotFoundError | ValueError | ValidationError
+        print(f"config error: {e}", file=sys.stderr)
+        sys.exit(1)
+    analyze = cfg.analyze
 
     run_dir = find_run_dir(args.run)
     if run_dir is None or not run_dir.exists():
@@ -547,10 +506,10 @@ def main() -> None:
         print(f"error: {run_dir / 'jobs.jsonl'} missing or empty.", file=sys.stderr)
         sys.exit(1)
 
-    resume_text = read_resume(analyze["resume"])
+    resume_text = read_resume(analyze.resume)
     if not resume_text.strip():
         print(
-            f"error: resume not found or empty at {analyze['resume']}. "
+            f"error: resume not found or empty at {analyze.resume}. "
             "Place your resume markdown there.",
             file=sys.stderr,
         )
@@ -568,7 +527,7 @@ def main() -> None:
         print("error: no usable resume sentences.", file=sys.stderr)
         sys.exit(1)
 
-    model = load_model(analyze["embedding_model"])
+    model = load_model(analyze.embedding_model)
     jd_emb = encode(model, jd_sentences)
     resume_emb = encode(model, resume_sentences)
 
@@ -577,7 +536,7 @@ def main() -> None:
     sim = cosine_similarity(jd_emb, resume_emb)
 
     # gaps.csv keeps every JD sentence; themes/report use the boilerplate-filtered set.
-    patterns = analyze["boilerplate_patterns"]
+    patterns = analyze.boilerplate_patterns
     keep = [i for i, s in enumerate(jd_sentences) if not is_boilerplate(s, patterns)]
     jd_sentences_f = [jd_sentences[i] for i in keep]
     job_idx_f = [job_idx[i] for i in keep]
@@ -588,14 +547,14 @@ def main() -> None:
 
     write_gaps_csv(run_dir / "gaps.csv", jd_sentences, job_idx, jobs, resume_sentences, sim)
     coverage_rows = write_coverage_csv(
-        run_dir / "coverage.csv", job_idx, jobs, sim, analyze["coverage_threshold"]
+        run_dir / "coverage.csv", job_idx, jobs, sim, analyze.coverage_threshold
     )
 
     theme_rows = compute_themes(
-        jd_sentences_f, job_idx_f, jobs, jd_emb_f, sim_f, analyze["kmeans_k_range"]
+        jd_sentences_f, job_idx_f, jobs, jd_emb_f, sim_f, analyze.kmeans_k_range
     )
-    top_phrases = analyze["report_top_n_phrases"]
-    top_theme_rows = rank_themes(theme_rows, analyze["report_top_n_themes"])
+    top_phrases = analyze.report_top_n_phrases
+    top_theme_rows = rank_themes(theme_rows, analyze.report_top_n_themes)
 
     # §3 phrase pool: sentences from the highest-leverage themes.
     leverage_members: list[int] = []
@@ -623,12 +582,12 @@ def main() -> None:
             })
         context = {
             "n_jobs": len(jobs),
-            "search_term": cfg.get("search", {}).get("term", "engineering manager"),
+            "search_term": cfg.search.term,
             "top_phrases": top_phrases,
         }
         review = llm_review(
             phrase_candidates(leverage_text), theme_inputs, context,
-            analyze["llm_model"],
+            analyze.llm_model,
         )
 
     if review:
@@ -636,19 +595,19 @@ def main() -> None:
         for r in theme_rows:
             if r["theme_id"] in review["labels"]:
                 r["label"] = review["labels"][r["theme_id"]]
-        llm_note = f"applied ({analyze['llm_model']})"
-        print(f"LLM review applied via {analyze['llm_model']}.", flush=True)
+        llm_note = f"applied ({analyze.llm_model})"
+        print(f"LLM review applied via {analyze.llm_model}.", flush=True)
     else:
         section1 = " ".join(
             f"{r['job_title']} {r['company']}"
-            for r in coverage_rows[:analyze["report_top_n_jobs"]]
+            for r in coverage_rows[:analyze.report_top_n_jobs]
         )
         section2 = " ".join(r["representative"] for r in top_theme_rows)
         stop_tokens = (
             _tokens(" ".join(resume_sentences)) | _tokens(section1) | _tokens(section2)
         )
         phrases = extract_phrases(leverage_text, top_phrases, stop_tokens)
-        if not analyze.get("llm_review"):
+        if not analyze.llm_review:
             llm_note = "not applied (disabled in config)"
         elif not os.environ.get("OPENROUTER_API_KEY"):
             llm_note = "not applied (OPENROUTER_API_KEY not set)"

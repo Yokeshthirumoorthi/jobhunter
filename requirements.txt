@@ -2,6 +2,7 @@
 # Heavy ML deps live in requirements-ml.txt.
 python-jobspy>=1.1.80
 pyyaml>=6
+pydantic>=2
 yake>=0.4
 openai>=1.40
 pytest>=8

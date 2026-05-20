@@ -1,5 +1,6 @@
+# Shared defaults. A profile (config/<name>.yaml) is deep-merged on top at
+# runtime and must supply search.term.  Run with:  just scrape <profile>
 search:
-  term: "ai engineering manager"
   locations: ["United States", "Canada"]
   sites: ["linkedin", "indeed", "glassdoor"]
   results_per_location: 10

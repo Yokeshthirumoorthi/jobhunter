@@ -14,21 +14,22 @@ well your resume fits them. Everything runs in Docker; results land in `./data/`
 # 1. put your resume (plain markdown) here:
 #    data/resumes/resume.md
 
-# 2. (optional) edit config.yaml — search terms, locations, sites, thresholds
+# 2. (optional) edit config/base.yaml, or add a profile in config/
 
 # 3. (optional) enable the LLM review pass — copy .env.example to .env
 #    and put your OpenRouter key in it:
 #      cp .env.example .env   &&   edit OPENROUTER_API_KEY=sk-or-...
 
-just build      # build the Docker image
-just scrape     # scrape jobs into data/run_<timestamp>/
-just analyze    # write gap analysis into the latest run dir
+just build                          # build the Docker image
+just scrape ai_engineer_manager     # scrape jobs into data/run_<timestamp>/
+just analyze ai_engineer_manager    # write gap analysis into the latest run dir
 ```
 
-Or run the whole pipeline at once:
+Every run takes a **profile** (a file in `config/`). Or run the whole pipeline
+at once:
 
 ```sh
-just all        # clean + scrape + analyze
+just all ai_engineer_manager        # clean + scrape + analyze
 ```
 
 ## Recipes
@@ -36,51 +37,51 @@ just all        # clean + scrape + analyze
 | Recipe | What it does |
 | --- | --- |
 | `just build` | Build the `jobhunter` Docker image |
-| `just scrape` | Scrape jobs → `data/run_<ts>/jobs.jsonl` (+ markdown view) |
-| `just analyze` | Resume gap analysis → `gaps.csv`, `coverage.csv`, `themes.csv`, `report.md` |
-| `just fresh` | `clean` + `scrape` |
-| `just all` | `clean` + `scrape` + `analyze` |
+| `just scrape <profile>` | Scrape jobs → `data/run_<ts>/jobs.jsonl` (+ markdown view) |
+| `just analyze <profile>` | Resume gap analysis → `gaps.csv`, `coverage.csv`, `themes.csv`, `report.md` |
+| `just fresh <profile>` | `clean` + `scrape` |
+| `just all <profile>` | `clean` + `scrape` + `analyze` |
 | `just clean` | Remove all `data/run_*` directories |
 | `just clean-all` | `clean` + remove `data/seen.db` (full reset) |
 | `just test` | Run pytest inside the container |
 | `just test-fast` | Run pytest against local Python (fast TDD loop) |
 
-## Configuration — `config.yaml`
+## Configuration — `config/`
 
-Bind-mounted at run time, so edits take effect without a rebuild.
+The `config/` folder is bind-mounted at run time, so edits take effect without
+a rebuild. It is **layered**:
+
+- `config/base.yaml` — shared defaults: sites, locations, thresholds,
+  `seniority_buckets`, `boilerplate_patterns`, the embedding/LLM settings, …
+- `config/<profile>.yaml` — a small per-role override file, e.g.
+  `ai_engineer_manager.yaml` or `applied_ai_engineer.yaml`.
+
+Each run **requires a profile** (`just scrape <profile>` →
+`scraper.py --profile <profile>`). The loader deep-merges `<profile>.yaml` on
+top of `base.yaml`: nested maps merge, scalars and lists are replaced. The
+merged result is strictly validated — a missing, unknown, or wrong-typed key
+aborts the run with a `config error: …` message. There are **no fallback
+defaults**; `base.yaml` plus the profile must together supply every key.
+
+A profile typically just sets the search term:
+
+```yaml
+# config/ai_engineer_manager.yaml
+search:
+  term: "ai engineering manager"
+```
+
+…but it may override any `base.yaml` key — e.g. a role-specific resume:
 
 ```yaml
 search:
-  term: "engineering manager"
-  locations: ["United States", "Canada"]
-  sites: ["linkedin", "indeed", "glassdoor"]
-  results_per_location: 10
-  hours_old: 72
-
-scrape:
-  mode: "new"          # "new" filters jobs_new against seen.db; "all" treats every row as new
-
-output:
-  write_markdown: true  # mirror jobs.jsonl into md/<seniority>/<location>/
-
+  term: "applied ai engineer"
 analyze:
-  resume: "data/resumes/resume.md"
-  embedding_model: "BAAI/bge-small-en-v1.5"
-  coverage_threshold: 0.6
-  kmeans_k_range: [4, 10]
-  report_top_n_jobs: 5
-  report_top_n_themes: 5
-  report_top_n_phrases: 10
-  llm_review: true                 # LLM finishing pass (needs OPENROUTER_API_KEY)
-  llm_model: "anthropic/claude-3.5-haiku"   # any OpenRouter model slug
-
-seniority_buckets:      # ordered; first regex match wins
-  - { name: vp,             pattern: "\\bvp\\b|vice president" }
-  - { name: head,           pattern: "head of" }
-  - { name: director,       pattern: "director" }
-  - { name: senior-manager, pattern: "senior|\\bsr\\.|principal|staff" }
-  - { name: manager,        pattern: "manager|lead" }
+  resume: "data/resumes/resume-applied-ai-engineer.md"
 ```
+
+Add a new target role by dropping another file into `config/` and running
+`just scrape <new-profile>`.
 
 ## Outputs — `data/run_<timestamp>/`
 
@@ -104,7 +105,7 @@ that curates the §3 phrase list (dropping company/location names and
 boilerplate) and rewrites §2 theme representatives into concise skill labels.
 It is gated two ways:
 
-- `config.yaml::analyze.llm_review` must be `true`, **and**
+- `analyze.llm_review` (in `config/base.yaml` or your profile) must be `true`, **and**
 - `OPENROUTER_API_KEY` must be set — put it in `.env` (loaded automatically by
   `just`; copy `.env.example` to start).
 

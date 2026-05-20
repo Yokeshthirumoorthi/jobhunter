@@ -1,0 +1,6 @@
+# Engineering-manager search. Deep-merged onto base.yaml.
+# Any base key may be overridden here, e.g.:
+#   analyze:
+#     resume: "data/resumes/resume-eng-manager.md"
+search:
+  term: "ai engineering manager"

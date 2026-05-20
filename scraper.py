@@ -1,35 +1,19 @@
+import argparse
 import json
 import re
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
-import yaml
 from jobspy import scrape_jobs
 
-CONFIG_PATH = Path("/app/config.yaml")
+from config_loader import SeniorityBucket, load_config
+
+CONFIG_DIR = Path("/app/config")
 OUTPUT_DIR = Path("/app/data")
 SEEN_DB = OUTPUT_DIR / "seen.db"
-
-DEFAULTS = {
-    "search": {
-        "term": "engineering manager",
-        "locations": ["United States", "Canada"],
-        "sites": ["linkedin"],
-        "results_per_location": 10,
-        "hours_old": 72,
-    },
-    "scrape": {"mode": "new"},
-    "output": {"write_markdown": True},
-    "seniority_buckets": [
-        {"name": "vp", "pattern": r"\bvp\b|vice president"},
-        {"name": "head", "pattern": "head of"},
-        {"name": "director", "pattern": "director"},
-        {"name": "senior-manager", "pattern": r"senior|\bsr\.|principal|staff"},
-        {"name": "manager", "pattern": "manager|lead"},
-    ],
-}
 
 # To bypass LinkedIn rate-limits, pass proxies=["http://user:pass@host:port", ...] to scrape_jobs.
 
@@ -53,36 +37,18 @@ FRONT_MATTER_FIELDS = [
 ]
 
 
-def load_config(path: Path = CONFIG_PATH) -> dict:
-    if not path.exists():
-        return {
-            "search": dict(DEFAULTS["search"]),
-            "scrape": dict(DEFAULTS["scrape"]),
-            "output": dict(DEFAULTS["output"]),
-            "seniority_buckets": [dict(b) for b in DEFAULTS["seniority_buckets"]],
-        }
-    with path.open() as f:
-        loaded = yaml.safe_load(f) or {}
-    cfg = dict(loaded)
-    cfg["search"] = {**DEFAULTS["search"], **(loaded.get("search") or {})}
-    cfg["scrape"] = {**DEFAULTS["scrape"], **(loaded.get("scrape") or {})}
-    cfg["output"] = {**DEFAULTS["output"], **(loaded.get("output") or {})}
-    cfg["seniority_buckets"] = loaded.get("seniority_buckets") or DEFAULTS["seniority_buckets"]
-    return cfg
-
-
 def slugify(value: str, max_len: int = 60) -> str:
     value = re.sub(r"[^\w\s-]", "", value or "").strip().lower()
     value = re.sub(r"[\s_-]+", "-", value)
     return (value or "job")[:max_len].strip("-")
 
 
-def bucket_seniority(title: str, buckets: list[dict]) -> str:
+def bucket_seniority(title: str, buckets: list[SeniorityBucket]) -> str:
     """First regex match wins; falls back to 'other'."""
     text = (title or "").lower()
     for bucket in buckets:
-        if re.search(bucket["pattern"], text):
-            return bucket["name"]
+        if re.search(bucket.pattern, text):
+            return bucket.name
     return "other"
 
 
@@ -153,7 +119,7 @@ def write_job_md(row: pd.Series, out_dir: Path) -> Path:
     return path
 
 
-def write_markdown_view(jobs: pd.DataFrame, run_dir: Path, buckets: list[dict]) -> int:
+def write_markdown_view(jobs: pd.DataFrame, run_dir: Path, buckets: list[SeniorityBucket]) -> int:
     """Optional human-browseable view: md/<seniority>/<location>/<file>.md."""
     md_root = run_dir / "md"
     count = 0
@@ -214,16 +180,24 @@ def upsert_seen(con: sqlite3.Connection, jobs: pd.DataFrame, run_id: str, now_is
 
 
 def main() -> None:
-    cfg = load_config()
-    search = cfg["search"]
-    term = search["term"]
-    locations = search["locations"]
-    sites = search["sites"]
-    results_per_location = search["results_per_location"]
-    hours_old = search["hours_old"]
-    mode = cfg["scrape"]["mode"]
-    write_md = cfg["output"]["write_markdown"]
-    buckets = cfg["seniority_buckets"]
+    parser = argparse.ArgumentParser(description="Scrape job postings")
+    parser.add_argument("--profile", required=True,
+                        help="config profile name (config/<profile>.yaml)")
+    args = parser.parse_args()
+    try:
+        cfg = load_config(CONFIG_DIR, args.profile)
+    except Exception as e:  # FileNotFoundError | ValueError | ValidationError
+        print(f"config error: {e}", file=sys.stderr)
+        sys.exit(1)
+    search = cfg.search
+    term = search.term
+    locations = search.locations
+    sites = search.sites
+    results_per_location = search.results_per_location
+    hours_old = search.hours_old
+    mode = cfg.scrape.mode
+    write_md = cfg.output.write_markdown
+    buckets = cfg.seniority_buckets
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     frames = []

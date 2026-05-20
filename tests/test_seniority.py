@@ -2,22 +2,22 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from config_loader import SeniorityBucket, load_config  # noqa: E402
 from scraper import bucket_seniority  # noqa: E402
 
 
-def _load_buckets() -> list[dict]:
+def _load_buckets() -> list[SeniorityBucket]:
     candidates = [
-        Path("/app/config.yaml"),
-        Path(__file__).resolve().parent.parent / "config.yaml",
+        Path("/app/config"),
+        Path(__file__).resolve().parent.parent / "config",
     ]
-    for path in candidates:
-        if path.exists():
-            return yaml.safe_load(path.read_text())["seniority_buckets"]
-    pytest.skip("config.yaml not found (mount it for `just test`)")
+    for cfg_dir in candidates:
+        if cfg_dir.exists():
+            return load_config(cfg_dir, "ai_engineer_manager").seniority_buckets
+    pytest.skip("config/ not found (mount it for `just test`)")
 
 
 BUCKETS = _load_buckets()

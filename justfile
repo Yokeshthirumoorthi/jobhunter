@@ -16,29 +16,35 @@ clean:
 clean-all: clean
     rm -f data/seen.db
 
-scrape:
+# Run the scraper for a profile, e.g.  just scrape ai_engineer_manager
+scrape profile:
     docker run --rm \
       -v "$(pwd)/data:/app/data" \
-      -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
+      -v "$(pwd)/config:/app/config:ro" \
       -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
-      jobhunter scraper.py
+      -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
+      jobhunter scraper.py --profile {{profile}}
 
-analyze:
+# Run gap analysis for a profile, e.g.  just analyze ai_engineer_manager
+analyze profile:
     docker run --rm \
       -e OPENROUTER_API_KEY \
       -v "$(pwd)/data:/app/data" \
-      -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
+      -v "$(pwd)/config:/app/config:ro" \
       -v "$(pwd)/analyze.py:/app/analyze.py:ro" \
-      jobhunter analyze.py
+      -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
+      jobhunter analyze.py --profile {{profile}}
 
-fresh: clean scrape
+fresh profile: clean (scrape profile)
 
-all: clean scrape analyze
+all profile: clean (scrape profile) (analyze profile)
 
 test:
     docker run --rm \
-      -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
+      -v "$(pwd)/config:/app/config:ro" \
       -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
+      -v "$(pwd)/analyze.py:/app/analyze.py:ro" \
+      -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
       -v "$(pwd)/tests:/app/tests:ro" \
       jobhunter -m pytest tests/ -q
 
