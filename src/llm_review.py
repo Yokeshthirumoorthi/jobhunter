@@ -9,6 +9,7 @@ import os
 import sys
 
 from config_loader import AnalyzeConfig
+from models import LlmContext, LlmReview, ThemeInput
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -20,10 +21,10 @@ def llm_enabled(analyze_cfg: AnalyzeConfig) -> bool:
 
 def llm_review(
     candidates: list[str],
-    theme_inputs: list[dict],
-    context: dict,
+    theme_inputs: list[ThemeInput],
+    context: LlmContext,
     model: str,
-) -> dict | None:
+) -> LlmReview | None:
     """One OpenRouter call: curate phrases + label themes. Returns None on any failure."""
     try:
         from openai import OpenAI
@@ -33,14 +34,14 @@ def llm_review(
         return None
 
     themes_block = "\n".join(
-        f"- Theme {t['id']}: {t['representative']}"
-        + "".join(f"\n    e.g. {ex}" for ex in t.get("examples", []))
+        f"- Theme {t.id}: {t.representative}"
+        + "".join(f"\n    e.g. {ex}" for ex in t.examples)
         for t in theme_inputs
     )
     candidates_block = "\n".join(f"- {c}" for c in candidates) or "(none)"
     prompt = (
         f"You are reviewing keyword phrases and theme summaries extracted from "
-        f"{context['n_jobs']} \"{context['search_term']}\" job descriptions. The goal "
+        f"{context.n_jobs} \"{context.search_term}\" job descriptions. The goal "
         f"is to help a candidate tailor their resume to this role.\n\n"
         f"CANDIDATE PHRASES (raw, noisy — extracted by a keyword algorithm):\n"
         f"{candidates_block}\n\n"
@@ -49,7 +50,7 @@ def llm_review(
         f"1. From the candidate phrases, keep ONLY genuine skills, technologies, and "
         f"responsibilities relevant to the role. Drop company names, city/location "
         f"names, legal/EEO/application boilerplate, and generic filler. Return up to "
-        f"{context['top_phrases']} phrases, most useful first.\n"
+        f"{context.top_phrases} phrases, most useful first.\n"
         f"2. For each theme, write a concise skill label of 3-7 words capturing the "
         f"underlying responsibility or skill area — not the raw sentence.\n\n"
         f"Respond with ONLY a JSON object of the form: "
@@ -69,10 +70,10 @@ def llm_review(
             response_format={"type": "json_object"},
         )
         data = json.loads(resp.choices[0].message.content)
-        return {
-            "phrases": [str(p) for p in data.get("phrases", []) if str(p).strip()],
-            "labels": {int(t["id"]): str(t["label"]) for t in data.get("themes", [])},
-        }
+        return LlmReview(
+            phrases=[str(p) for p in data.get("phrases", []) if str(p).strip()],
+            labels={int(t["id"]): str(t["label"]) for t in data.get("themes", [])},
+        )
     except Exception as exc:  # noqa: BLE001 — never let the LLM break the pipeline
         print(f"LLM review failed ({type(exc).__name__}: {exc}); "
               "using algorithmic output.", file=sys.stderr)

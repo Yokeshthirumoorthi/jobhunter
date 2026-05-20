@@ -17,6 +17,7 @@ from coverage import COVERAGE_FIELDS, GAP_FIELDS, coverage_rows, gap_rows
 from embeddings import encode, load_model, similarity_matrix
 from jsonl_io import read_jsonl
 from llm_review import llm_enabled, llm_review
+from models import JobPosting, LlmContext, ThemeInput
 from phrases import extract_phrases, phrase_candidates, tokens
 from report import write_csv, write_report
 from sentences import JdSentenceSet, build_jd_sentences, split_sentences
@@ -62,7 +63,7 @@ def select_phrases_and_labels(jd_relevant, top_themes, coverage, resume_sentence
     # §3 phrase pool: the sentences of the highest-leverage themes.
     leverage_members: list[int] = []
     for theme in top_themes:
-        leverage_members += theme.get("_members", [])
+        leverage_members += theme.members
     leverage_text = (
         " ".join(jd_relevant.texts[m] for m in leverage_members)
         or " ".join(jd_relevant.texts)
@@ -70,37 +71,33 @@ def select_phrases_and_labels(jd_relevant, top_themes, coverage, resume_sentence
 
     review = None
     if llm_enabled(analyze):
-        theme_inputs = []
-        for theme in top_themes:
-            members = theme.get("_members", [])
-            examples = [
-                jd_relevant.texts[m] for m in members[:4]
-                if jd_relevant.texts[m] != theme["representative"]
-            ][:2]
-            theme_inputs.append({
-                "id": theme["theme_id"],
-                "representative": theme["representative"],
-                "examples": examples,
-            })
-        context = {
-            "n_jobs": len(jobs),
-            "search_term": cfg.search.term,
-            "top_phrases": top_phrases,
-        }
+        theme_inputs = [
+            ThemeInput(
+                id=theme.theme_id,
+                representative=theme.representative,
+                examples=[
+                    jd_relevant.texts[m] for m in theme.members[:4]
+                    if jd_relevant.texts[m] != theme.representative
+                ][:2],
+            )
+            for theme in top_themes
+        ]
+        context = LlmContext(n_jobs=len(jobs), search_term=cfg.search.term,
+                             top_phrases=top_phrases)
         review = llm_review(phrase_candidates(leverage_text), theme_inputs,
                             context, analyze.llm_model)
 
     if review:
         print(f"LLM review applied via {analyze.llm_model}.", flush=True)
-        return (review["phrases"][:top_phrases], review["labels"],
+        return (review.phrases[:top_phrases], review.labels,
                 f"applied ({analyze.llm_model})")
 
     # Algorithmic fallback — drop tokens already covered by the resume/report.
     section1 = " ".join(
-        f"{r['job_title']} {r['company']}"
+        f"{r.job_title} {r.company}"
         for r in coverage[:analyze.report_top_n_jobs]
     )
-    section2 = " ".join(r["representative"] for r in top_themes)
+    section2 = " ".join(r.representative for r in top_themes)
     stop_tokens = (
         tokens(" ".join(resume_sentences)) | tokens(section1) | tokens(section2)
     )
@@ -137,7 +134,7 @@ def main() -> None:
         print("error: no run directory found. Run the scraper first.", file=sys.stderr)
         sys.exit(1)
 
-    jobs = read_jsonl(run_dir / "jobs.jsonl")
+    jobs = [JobPosting.from_record(r) for r in read_jsonl(run_dir / "jobs.jsonl")]
     if not jobs:
         print(f"error: {run_dir / 'jobs.jsonl'} missing or empty.", file=sys.stderr)
         sys.exit(1)
@@ -183,12 +180,10 @@ def main() -> None:
     phrases, theme_labels, llm_note = select_phrases_and_labels(
         jd_relevant, top_themes, coverage, resume_sentences, jobs, cfg)
     for theme in themes:
-        if theme["theme_id"] in theme_labels:
-            theme["label"] = theme_labels[theme["theme_id"]]
+        if theme.theme_id in theme_labels:
+            theme.label = theme_labels[theme.theme_id]
 
-    write_csv(run_dir / "themes.csv",
-              [{k: t.get(k, "") for k in THEME_FIELDS} for t in themes],
-              THEME_FIELDS)
+    write_csv(run_dir / "themes.csv", themes, THEME_FIELDS)
     write_report(run_dir / "report.md", run_dir, coverage, top_themes,
                  jd_relevant.texts, resume_sentences, analyze, jobs,
                  len(jd.texts), phrases, llm_note)

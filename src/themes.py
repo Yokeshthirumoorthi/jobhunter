@@ -2,8 +2,10 @@
 
 import numpy as np
 
+from models import JobPosting, Theme
 from sentences import JdSentenceSet
 
+# The Theme fields written to themes.csv (its `members` list is excluded).
 THEME_FIELDS = ["theme_id", "label", "representative", "n_sentences",
                 "n_jobs", "max_resume_similarity"]
 
@@ -31,10 +33,10 @@ def choose_cluster_count(embeddings: np.ndarray, k_range: list[int]) -> int:
     return max(2, min(chosen_k, n - 1))
 
 
-def compute_themes(jd: JdSentenceSet, jobs: list[dict],
-                   k_range: list[int]) -> list[dict]:
-    """Cluster the JD sentences into themes. Each row carries `_members`
-    (indices into jd.texts); rows are sorted by job count, most jobs first."""
+def compute_themes(jd: JdSentenceSet, jobs: list[JobPosting],
+                   k_range: list[int]) -> list[Theme]:
+    """Cluster the JD sentences into themes. Each Theme carries `members`
+    (indices into jd.texts); themes are sorted by job count, most jobs first."""
     from sklearn.cluster import KMeans
 
     n = len(jd.texts)
@@ -46,32 +48,31 @@ def compute_themes(jd: JdSentenceSet, jobs: list[dict],
     labels = km.labels_
     best_resume = jd.similarity.max(axis=1) if jd.similarity.size else np.zeros(n)
 
-    rows = []
+    rows: list[Theme] = []
     for cid in range(chosen_k):
         members = np.where(labels == cid)[0]
         if len(members) == 0:
             continue
         centroid = km.cluster_centers_[cid]
         rep_local = members[np.argmax(jd.embeddings[members] @ centroid)]
-        n_jobs = len({jobs[jd.job_index[m]].get("job_url", "") for m in members})
-        rows.append({
-            "theme_id": cid,
-            "label": "",
-            "representative": jd.texts[rep_local],
-            "n_sentences": len(members),
-            "n_jobs": n_jobs,
-            "max_resume_similarity": round(float(best_resume[members].max()), 4),
-            "_members": members.tolist(),
-        })
-    rows.sort(key=lambda r: r["n_jobs"], reverse=True)
+        n_jobs = len({jobs[jd.job_index[m]].job_url for m in members})
+        rows.append(Theme(
+            theme_id=int(cid),
+            representative=jd.texts[rep_local],
+            n_sentences=len(members),
+            n_jobs=n_jobs,
+            max_resume_similarity=round(float(best_resume[members].max()), 4),
+            members=members.tolist(),
+        ))
+    rows.sort(key=lambda r: r.n_jobs, reverse=True)
     return rows
 
 
-def rank_themes(theme_rows: list[dict], top_n: int) -> list[dict]:
+def rank_themes(theme_rows: list[Theme], top_n: int) -> list[Theme]:
     """Highest-leverage first: many jobs mention it, resume covers it poorly."""
     ranked = sorted(
         theme_rows,
-        key=lambda r: r["n_jobs"] * (1.0 - r["max_resume_similarity"]),
+        key=lambda r: r.n_jobs * (1.0 - r.max_resume_similarity),
         reverse=True,
     )
     return ranked[:top_n]

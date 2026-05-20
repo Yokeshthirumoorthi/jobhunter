@@ -3,27 +3,30 @@
 import csv
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from config_loader import AnalyzeConfig
+from models import CoverageRow, JobPosting, Theme
 
 
-def write_csv(path: Path, rows: list[dict], fieldnames: list[str]) -> None:
-    """Write `rows` to `path` as a CSV with the given header."""
+def write_csv(path: Path, rows: list[BaseModel], fieldnames: list[str]) -> None:
+    """Write each model as a CSV row; model fields not in `fieldnames` are dropped."""
     with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow(row)
+            writer.writerow(row.model_dump())
 
 
 def write_report(
     path: Path,
     run_dir: Path,
-    coverage_rows: list[dict],
-    top_theme_rows: list[dict],
+    coverage_rows: list[CoverageRow],
+    top_theme_rows: list[Theme],
     jd_sentences: list[str],
     resume_sentences: list[str],
     cfg_analyze: AnalyzeConfig,
-    jobs: list[dict],
+    jobs: list[JobPosting],
     n_jd_total: int,
     phrases: list[str],
     llm_note: str,
@@ -39,31 +42,30 @@ def write_report(
               "| --- | --- | --- | --- | --- | --- |"]
     for row in coverage_rows[:top_jobs]:
         lines.append(
-            f"| {row['job_title']} | {row['company']} | {row['location']} | "
-            f"{row['pct_covered_at_threshold']:.0%} | {row['mean_similarity']:.2f} | "
-            f"[link]({row['job_url']}) |"
+            f"| {row.job_title} | {row.company} | {row.location} | "
+            f"{row.pct_covered_at_threshold:.0%} | {row.mean_similarity:.2f} | "
+            f"[link]({row.job_url}) |"
         )
     lines.append("")
 
     # §2 Highest-leverage themes
     lines += ["## 2. Highest-leverage themes you don't cover", ""]
     for row in top_theme_rows:
-        members = row.get("_members", [])
         example = ""
-        for m in members:
-            if jd_sentences[m] != row["representative"]:
+        for m in row.members:
+            if jd_sentences[m] != row.representative:
                 example = jd_sentences[m]
                 break
-        heading = row.get("label") or row["representative"]
+        heading = row.label or row.representative
         lines += [
-            f"### {heading} — {row['n_jobs']} jobs, "
-            f"resume coverage {row['max_resume_similarity']:.2f}",
+            f"### {heading} — {row.n_jobs} jobs, "
+            f"resume coverage {row.max_resume_similarity:.2f}",
             "",
         ]
-        if row.get("label"):
-            lines.append(f"- **Representative JD line:** {row['representative']}")
+        if row.label:
+            lines.append(f"- **Representative JD line:** {row.representative}")
         else:
-            lines.append(f"- **Representative:** {row['representative']}")
+            lines.append(f"- **Representative:** {row.representative}")
         if example:
             lines.append(f"- **Example:** {example}")
         lines.append("")
@@ -77,8 +79,8 @@ def write_report(
     lines.append("")
 
     # §4 Run metadata
-    sites = sorted({j.get("site", "") for j in jobs if j.get("site")})
-    locations = sorted({j.get("search_location", "") for j in jobs if j.get("search_location")})
+    sites = sorted({j.site for j in jobs if j.site})
+    locations = sorted({j.search_location for j in jobs if j.search_location})
     new_path = run_dir / "jobs_new.jsonl"
     n_new = sum(1 for _ in new_path.open()) if new_path.exists() else 0
     lines += [

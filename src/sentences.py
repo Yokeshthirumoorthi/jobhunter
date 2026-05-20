@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from models import JobPosting
+
 MIN_SENTENCE_TOKENS = 4
 
 _BULLET_PREFIX = re.compile(r"^[\s>#*\-•–—\d.)]+")
@@ -35,14 +37,14 @@ def split_sentences(text: str) -> list[str]:
     return out
 
 
-def build_jd_sentences(jobs: list[dict]) -> tuple[list[str], list[int]]:
+def build_jd_sentences(jobs: list[JobPosting]) -> tuple[list[str], list[int]]:
     """Split every job description into sentences, tracking each sentence's job.
 
     Returns (sentences, job_index_per_sentence)."""
     sentences: list[str] = []
     job_index: list[int] = []
     for i, job in enumerate(jobs):
-        for sent in split_sentences(job.get("description") or ""):
+        for sent in split_sentences(job.description):
             sentences.append(sent)
             job_index.append(i)
     return sentences, job_index

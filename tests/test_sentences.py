@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from models import JobPosting  # noqa: E402
 from sentences import (  # noqa: E402
     JdSentenceSet,
     build_jd_sentences,
@@ -53,8 +54,8 @@ def test_split_sentences_strips_bullets_and_keeps_long_lines():
 
 def test_build_jd_sentences_tracks_the_source_job():
     pytest.importorskip("nltk")
-    jobs = [{"description": "Own the roadmap for our growing data platform."},
-            {"description": ""}]
+    jobs = [JobPosting(description="Own the roadmap for our growing data platform."),
+            JobPosting(description="")]
     jd_texts, jd_job_index = build_jd_sentences(jobs)
     assert len(jd_texts) == len(jd_job_index)
     assert jd_texts and all(idx == 0 for idx in jd_job_index)
