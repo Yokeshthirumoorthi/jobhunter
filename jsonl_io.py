@@ -1,8 +1,8 @@
-"""JSONL output for scraped jobs.
+"""JSONL I/O for scraped jobs.
 
 A scrape run writes jobs.jsonl (full scrape) and jobs_new.jsonl (delta). Every
 cell is coerced to a JSON-safe scalar; a record keeps whatever columns the
-scraper produced.
+scraper produced. seen_job_urls reads prior runs back for cross-run dedup.
 """
 
 import json
@@ -48,3 +48,27 @@ def write_jsonl(df: pd.DataFrame, path: Path) -> None:
     with path.open("w", encoding="utf-8") as f:
         for _, row in df.iterrows():
             f.write(json.dumps(to_record(row), ensure_ascii=False) + "\n")
+
+
+def read_jsonl(path: Path) -> list[JobRecord]:
+    """Read a .jsonl file into a list of records. Missing file -> []."""
+    if not path.exists():
+        return []
+    records: list[JobRecord] = []
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                records.append(json.loads(line))
+    return records
+
+
+def seen_job_urls(data_dir: Path) -> set[str]:
+    """Every job_url recorded by prior runs (data_dir/run_*/jobs.jsonl)."""
+    urls: set[str] = set()
+    for path in sorted(data_dir.glob("run_*/jobs.jsonl")):
+        for record in read_jsonl(path):
+            url = record.get("job_url")
+            if isinstance(url, str) and url:
+                urls.add(url)
+    return urls

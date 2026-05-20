@@ -10,11 +10,9 @@ help:
 build:
     docker build -t jobhunter .
 
+# Remove all run directories — full reset, incl. cross-run dedup history.
 clean:
     rm -rf data/run_*
-
-clean-all: clean
-    rm -f data/seen.db
 
 # Run the scraper for a profile, e.g.  just scrape ai_engineer_manager
 scrape profile:
@@ -23,7 +21,7 @@ scrape profile:
       -v "$(pwd)/config:/app/config:ro" \
       -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
       -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
-      -v "$(pwd)/jsonl_writer.py:/app/jsonl_writer.py:ro" \
+      -v "$(pwd)/jsonl_io.py:/app/jsonl_io.py:ro" \
       jobhunter scraper.py --profile {{profile}}
 
 # Run gap analysis for a profile, e.g.  just analyze ai_engineer_manager
@@ -46,7 +44,7 @@ test:
       -v "$(pwd)/scraper.py:/app/scraper.py:ro" \
       -v "$(pwd)/analyze.py:/app/analyze.py:ro" \
       -v "$(pwd)/config_loader.py:/app/config_loader.py:ro" \
-      -v "$(pwd)/jsonl_writer.py:/app/jsonl_writer.py:ro" \
+      -v "$(pwd)/jsonl_io.py:/app/jsonl_io.py:ro" \
       -v "$(pwd)/tests:/app/tests:ro" \
       jobhunter -m pytest tests/ -q
 

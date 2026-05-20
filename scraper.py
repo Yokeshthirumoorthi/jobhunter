@@ -1,5 +1,4 @@
 import argparse
-import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,59 +7,12 @@ import pandas as pd
 from jobspy import scrape_jobs
 
 from config_loader import load_config
-from jsonl_writer import to_json_scalar, write_jsonl
+from jsonl_io import seen_job_urls, write_jsonl
 
 CONFIG_DIR = Path("/app/config")
 OUTPUT_DIR = Path("/app/data")
-SEEN_DB = OUTPUT_DIR / "seen.db"
 
 # To bypass LinkedIn rate-limits, pass proxies=["http://user:pass@host:port", ...] to scrape_jobs.
-
-
-def init_seen_db(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path)
-    con.execute(
-        """
-        CREATE TABLE IF NOT EXISTS seen_jobs (
-            job_url      TEXT PRIMARY KEY,
-            first_seen   TEXT NOT NULL,
-            last_seen    TEXT NOT NULL,
-            last_run_id  TEXT NOT NULL,
-            title        TEXT,
-            company      TEXT,
-            site         TEXT
-        )
-        """
-    )
-    con.commit()
-    return con
-
-
-def upsert_seen(con: sqlite3.Connection, jobs: pd.DataFrame, run_id: str, now_iso: str) -> None:
-    rows = [
-        (
-            str(r.get("job_url", "")),
-            now_iso,
-            now_iso,
-            run_id,
-            to_json_scalar(r.get("title")),
-            to_json_scalar(r.get("company")),
-            to_json_scalar(r.get("site")),
-        )
-        for _, r in jobs.iterrows()
-    ]
-    con.executemany(
-        """
-        INSERT INTO seen_jobs (job_url, first_seen, last_seen, last_run_id, title, company, site)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(job_url) DO UPDATE SET
-            last_seen   = excluded.last_seen,
-            last_run_id = excluded.last_run_id
-        """,
-        rows,
-    )
-    con.commit()
 
 
 def main() -> None:
@@ -110,21 +62,18 @@ def main() -> None:
         .reset_index(drop=True)
     )
 
+    # Cross-run dedup: job_urls recorded by earlier runs (scanned from their
+    # jobs.jsonl). Computed before this run's dir exists, so it isn't counted.
+    existing_urls = seen_job_urls(OUTPUT_DIR)
+    jobs_new = jobs[~jobs["job_url"].isin(existing_urls)].copy()
+
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_id = f"run_{timestamp}"
     run_dir = OUTPUT_DIR / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    # Cross-run state. Snapshot existing URLs BEFORE any write to seen_jobs (PLAN R2).
-    con = init_seen_db(SEEN_DB)
-    existing_urls = {row[0] for row in con.execute("SELECT job_url FROM seen_jobs")}
-    jobs_new = jobs[~jobs["job_url"].isin(existing_urls)].copy()
-    upsert_seen(con, jobs, run_id, now_iso)
-    con.close()
 
     # jobs.jsonl is the full scrape (analyze input). jobs_new.jsonl is the delta.
-    # mode="all" treats every row as new; mode="new" filters against seen.db.
+    # mode="all" treats every row as new; mode="new" filters against prior runs.
     delta = jobs if mode == "all" else jobs_new
     write_jsonl(jobs, run_dir / "jobs.jsonl")
     write_jsonl(delta, run_dir / "jobs_new.jsonl")

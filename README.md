@@ -41,8 +41,7 @@ just all ai_engineer_manager        # clean + scrape + analyze
 | `just analyze <profile>` | Resume gap analysis → `gaps.csv`, `coverage.csv`, `themes.csv`, `report.md` |
 | `just fresh <profile>` | `clean` + `scrape` |
 | `just all <profile>` | `clean` + `scrape` + `analyze` |
-| `just clean` | Remove all `data/run_*` directories |
-| `just clean-all` | `clean` + remove `data/seen.db` (full reset) |
+| `just clean` | Remove all `data/run_*` directories (full reset, incl. dedup history) |
 | `just test` | Run pytest inside the container |
 | `just test-fast` | Run pytest against local Python (fast TDD loop) |
 
@@ -88,14 +87,15 @@ Add a new target role by dropping another file into `config/` and running
 | File | Contents |
 | --- | --- |
 | `jobs.jsonl` | Full scrape this run — the source of truth, analyze input |
-| `jobs_new.jsonl` | Delta vs `seen.db` — postings not seen in prior runs |
+| `jobs_new.jsonl` | Delta vs prior runs — postings not seen in earlier runs |
 | `gaps.csv` | Every JD sentence with its closest resume match + similarity (sorted weakest first) |
 | `coverage.csv` | Per-job fit: % of JD sentences covered by your resume |
 | `themes.csv` | Clustered JD themes, with how many jobs mention each and your resume's coverage |
 | `report.md` | Actionable summary: best-fit jobs, leverage gaps, phrases to add |
 
-`data/seen.db` (SQLite) tracks every job URL across runs so re-runs don't
-re-surface the same postings.
+Cross-run dedup needs no separate state file: `jobs_new.jsonl` is computed by
+scanning every earlier run's `jobs.jsonl` for `job_url`s already seen. `just
+clean` removes the run directories and so also resets this history.
 
 ## LLM review pass (optional)
 
