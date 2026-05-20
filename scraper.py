@@ -3,13 +3,33 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+import yaml
 from jobspy import scrape_jobs
 
-SEARCH_TERM = "engineering manager"
-LOCATIONS = ["United States", "Canada"]
-RESULTS_PER_LOCATION = 10
-HOURS_OLD = 72
+CONFIG_PATH = Path("/app/config.yaml")
 OUTPUT_DIR = Path("/app/data")
+
+DEFAULTS = {
+    "search": {
+        "term": "engineering manager",
+        "locations": ["United States", "Canada"],
+        "sites": ["linkedin"],
+        "results_per_location": 10,
+        "hours_old": 72,
+    },
+}
+
+
+def load_config(path: Path = CONFIG_PATH) -> dict:
+    if not path.exists():
+        return {k: dict(v) for k, v in DEFAULTS.items()}
+    with path.open() as f:
+        loaded = yaml.safe_load(f) or {}
+    search = {**DEFAULTS["search"], **(loaded.get("search") or {})}
+    cfg = dict(loaded)
+    cfg["search"] = search
+    return cfg
+
 
 # To bypass LinkedIn rate-limits, pass proxies=["http://user:pass@host:port", ...] below.
 
@@ -79,16 +99,24 @@ def write_job_md(row: pd.Series, out_dir: Path) -> Path:
 
 
 def main() -> None:
+    cfg = load_config()
+    search = cfg["search"]
+    term = search["term"]
+    locations = search["locations"]
+    sites = search["sites"]
+    results_per_location = search["results_per_location"]
+    hours_old = search["hours_old"]
+
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     frames = []
-    for location in LOCATIONS:
-        print(f"Scraping LinkedIn: {SEARCH_TERM!r} in {location}...", flush=True)
+    for location in locations:
+        print(f"Scraping {sites}: {term!r} in {location}...", flush=True)
         df = scrape_jobs(
-            site_name=["linkedin"],
-            search_term=SEARCH_TERM,
+            site_name=sites,
+            search_term=term,
             location=location,
-            results_wanted=RESULTS_PER_LOCATION,
-            hours_old=HOURS_OLD,
+            results_wanted=results_per_location,
+            hours_old=hours_old,
             linkedin_fetch_description=True,
         )
         print(f"  -> {len(df)} rows", flush=True)
@@ -98,7 +126,7 @@ def main() -> None:
             frames.append(df)
 
     if not frames:
-        print("No jobs returned (LinkedIn may have rate-limited). Try again later or add proxies.")
+        print("No jobs returned. Try again later, change sites in config.yaml, or add proxies.")
         return
 
     jobs = pd.concat(frames, ignore_index=True).drop_duplicates(subset=["job_url"])
