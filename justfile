@@ -1,3 +1,5 @@
+set dotenv-load := true
+
 default: help
 
 help:
@@ -23,6 +25,7 @@ scrape:
 
 analyze:
     docker run --rm \
+      -e OPENROUTER_API_KEY \
       -v "$(pwd)/data:/app/data" \
       -v "$(pwd)/config.yaml:/app/config.yaml:ro" \
       -v "$(pwd)/analyze.py:/app/analyze.py:ro" \

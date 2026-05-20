@@ -1,5 +1,5 @@
 search:
-  term: "engineering manager"
+  term: "ai engineering manager"
   locations: ["United States", "Canada"]
   sites: ["linkedin", "indeed", "glassdoor"]
   results_per_location: 10
@@ -19,6 +19,8 @@ analyze:
   report_top_n_jobs: 5
   report_top_n_themes: 5
   report_top_n_phrases: 10
+  llm_review: true             # LLM finishing pass; also needs OPENROUTER_API_KEY env var
+  llm_model: "anthropic/claude-3.5-haiku"   # any OpenRouter model slug
   boilerplate_patterns:        # case-insensitive regex; a match drops the JD sentence
     - 'reasonable accommodation'
     - 'equal[\s-]opportunity'
@@ -38,6 +40,13 @@ analyze:
     - 'we are an? .*employer'
     - 'applicants? will receive consideration'
     - 'click (here )?to apply'
+    - 'fair chance'
+    - 'ban[\s-]the[\s-]box'
+    - 'criminal histor(y|ies)'
+    - 'this role is available'
+    - '(office or a remote|remote or a? ?office) location'
+    - 'you are encouraged to apply'
+    - 'if you meet these requirements'
 
 seniority_buckets:
   - { name: vp,             pattern: "\\bvp\\b|vice president" }

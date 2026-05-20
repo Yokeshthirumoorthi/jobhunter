@@ -1,0 +1,7 @@
+# Heavy, rarely-changing deps. Installed (and the embedding model preloaded)
+# before the volatile requirements.txt, so dependency tweaks don't re-download
+# the model.
+pandas>=2.2
+sentence-transformers>=2.5
+scikit-learn>=1.3
+nltk>=3.8

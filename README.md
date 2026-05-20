@@ -16,6 +16,10 @@ well your resume fits them. Everything runs in Docker; results land in `./data/`
 
 # 2. (optional) edit config.yaml — search terms, locations, sites, thresholds
 
+# 3. (optional) enable the LLM review pass — copy .env.example to .env
+#    and put your OpenRouter key in it:
+#      cp .env.example .env   &&   edit OPENROUTER_API_KEY=sk-or-...
+
 just build      # build the Docker image
 just scrape     # scrape jobs into data/run_<timestamp>/
 just analyze    # write gap analysis into the latest run dir
@@ -67,6 +71,8 @@ analyze:
   report_top_n_jobs: 5
   report_top_n_themes: 5
   report_top_n_phrases: 10
+  llm_review: true                 # LLM finishing pass (needs OPENROUTER_API_KEY)
+  llm_model: "anthropic/claude-3.5-haiku"   # any OpenRouter model slug
 
 seniority_buckets:      # ordered; first regex match wins
   - { name: vp,             pattern: "\\bvp\\b|vice president" }
@@ -90,6 +96,23 @@ seniority_buckets:      # ordered; first regex match wins
 
 `data/seen.db` (SQLite) tracks every job URL across runs so re-runs don't
 re-surface the same postings.
+
+## LLM review pass (optional)
+
+`analyze` finishes with an optional LLM call (via [OpenRouter](https://openrouter.ai))
+that curates the §3 phrase list (dropping company/location names and
+boilerplate) and rewrites §2 theme representatives into concise skill labels.
+It is gated two ways:
+
+- `config.yaml::analyze.llm_review` must be `true`, **and**
+- `OPENROUTER_API_KEY` must be set — put it in `.env` (loaded automatically by
+  `just`; copy `.env.example` to start).
+
+If either is missing — or the API call fails — `analyze` falls back to the
+purely algorithmic output and notes which path ran in `report.md` §4. The
+embedding/clustering stages always run locally; the LLM is only a finishing
+pass. `analyze.llm_model` accepts any OpenRouter model slug (default
+`anthropic/claude-3.5-haiku`); cost is roughly a fraction of a cent per run.
 
 ## Known limitations
 

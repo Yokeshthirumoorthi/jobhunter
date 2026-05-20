@@ -8,6 +8,7 @@ report.md into the run directory.
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -53,8 +54,12 @@ DEFAULTS = {
         "report_top_n_themes": 5,
         "report_top_n_phrases": 10,
         "boilerplate_patterns": DEFAULT_BOILERPLATE,
+        "llm_review": False,
+        "llm_model": "anthropic/claude-3.5-haiku",
     },
 }
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 MIN_SENTENCE_TOKENS = 4
 
@@ -243,8 +248,11 @@ def choose_k(n: int, k_range: list[int]) -> int:
     return -1 if k_max < k_min else k_max  # sentinel: caller sweeps k_min..k_max
 
 
-def write_themes_csv(
-    path: Path,
+THEME_FIELDS = ["theme_id", "label", "representative", "n_sentences",
+                "n_jobs", "max_resume_similarity"]
+
+
+def compute_themes(
     jd_sentences: list[str],
     job_idx: list[int],
     jobs: list[dict],
@@ -252,13 +260,12 @@ def write_themes_csv(
     sim: np.ndarray,
     k_range: list[int],
 ) -> list[dict]:
+    """Cluster JD sentences into themes. Returns rows with a `_members` index list."""
     from sklearn.cluster import KMeans
     from sklearn.metrics import silhouette_score
 
     n = len(jd_sentences)
     if n < 2:
-        _write_csv(path, [], ["theme_id", "representative", "n_sentences",
-                              "n_jobs", "max_resume_similarity"])
         return []
 
     k_min = k_range[0]
@@ -291,6 +298,7 @@ def write_themes_csv(
         rows.append(
             {
                 "theme_id": cid,
+                "label": "",
                 "representative": jd_sentences[rep_local],
                 "n_sentences": len(members),
                 "n_jobs": n_jobs,
@@ -299,9 +307,25 @@ def write_themes_csv(
             }
         )
     rows.sort(key=lambda r: r["n_jobs"], reverse=True)
-    _write_csv(path, [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows],
-               ["theme_id", "representative", "n_sentences", "n_jobs", "max_resume_similarity"])
     return rows
+
+
+def write_themes_csv(path: Path, theme_rows: list[dict]) -> None:
+    _write_csv(
+        path,
+        [{k: r.get(k, "") for k in THEME_FIELDS} for r in theme_rows],
+        THEME_FIELDS,
+    )
+
+
+def rank_themes(theme_rows: list[dict], top_n: int) -> list[dict]:
+    """Highest-leverage first: many jobs mention it, resume covers it poorly."""
+    ranked = sorted(
+        theme_rows,
+        key=lambda r: r["n_jobs"] * (1.0 - r["max_resume_similarity"]),
+        reverse=True,
+    )
+    return ranked[:top_n]
 
 
 def _tokens(text: str) -> set[str]:
@@ -315,17 +339,28 @@ _GENERIC_TOKENS = {
 }
 
 
-def extract_phrases(text: str, top_n: int, stop_tokens: set[str]) -> list[str]:
-    """Multi-word domain phrases only; single words and all-generic phrases dropped."""
+def phrase_candidates(text: str, pool_size: int = 40) -> list[str]:
+    """Raw multi-word YAKE candidates — the pool the LLM reviewer curates from."""
     import yake
 
-    extractor = yake.KeywordExtractor(n=3, top=max(top_n * 8, 40))
-    candidates = sorted(extractor.extract_keywords(text), key=lambda x: x[1])
+    extractor = yake.KeywordExtractor(n=3, top=pool_size)
     out: list[str] = []
     seen: set[str] = set()
-    for phrase, _score in candidates:
+    for phrase, _score in sorted(extractor.extract_keywords(text), key=lambda x: x[1]):
+        if len(phrase.split()) < 2 or phrase.lower() in seen:
+            continue
+        out.append(phrase)
+        seen.add(phrase.lower())
+    return out
+
+
+def extract_phrases(text: str, top_n: int, stop_tokens: set[str]) -> list[str]:
+    """Algorithmic fallback: multi-word domain phrases; singles and generics dropped."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for phrase in phrase_candidates(text, pool_size=max(top_n * 8, 40)):
         toks = _tokens(phrase)
-        if len(phrase.split()) < 2 or not toks or phrase.lower() in seen:
+        if not toks or phrase.lower() in seen:
             continue
         if toks <= stop_tokens or toks <= _GENERIC_TOKENS:
             continue
@@ -336,20 +371,85 @@ def extract_phrases(text: str, top_n: int, stop_tokens: set[str]) -> list[str]:
     return out
 
 
+def llm_enabled(analyze_cfg: dict) -> bool:
+    return bool(analyze_cfg.get("llm_review")) and bool(os.environ.get("OPENROUTER_API_KEY"))
+
+
+def llm_review(
+    candidates: list[str],
+    theme_inputs: list[dict],
+    context: dict,
+    model: str,
+) -> dict | None:
+    """One OpenRouter call: curate phrases + label themes. Returns None on any failure."""
+    try:
+        from openai import OpenAI
+    except ImportError:
+        print("LLM review enabled but `openai` not installed; "
+              "using algorithmic output.", file=sys.stderr)
+        return None
+
+    themes_block = "\n".join(
+        f"- Theme {t['id']}: {t['representative']}"
+        + "".join(f"\n    e.g. {ex}" for ex in t.get("examples", []))
+        for t in theme_inputs
+    )
+    candidates_block = "\n".join(f"- {c}" for c in candidates) or "(none)"
+    prompt = (
+        f"You are reviewing keyword phrases and theme summaries extracted from "
+        f"{context['n_jobs']} \"{context['search_term']}\" job descriptions. The goal "
+        f"is to help a candidate tailor their resume to this role.\n\n"
+        f"CANDIDATE PHRASES (raw, noisy — extracted by a keyword algorithm):\n"
+        f"{candidates_block}\n\n"
+        f"THEMES (raw representative sentences from clustering):\n{themes_block}\n\n"
+        f"Tasks:\n"
+        f"1. From the candidate phrases, keep ONLY genuine skills, technologies, and "
+        f"responsibilities relevant to the role. Drop company names, city/location "
+        f"names, legal/EEO/application boilerplate, and generic filler. Return up to "
+        f"{context['top_phrases']} phrases, most useful first.\n"
+        f"2. For each theme, write a concise skill label of 3-7 words capturing the "
+        f"underlying responsibility or skill area — not the raw sentence.\n\n"
+        f"Respond with ONLY a JSON object of the form: "
+        f'{{"phrases": ["phrase", ...], '
+        f'"themes": [{{"id": <int>, "label": "<short label>"}}, ...]}}'
+    )
+
+    try:
+        client = OpenAI(
+            base_url=OPENROUTER_BASE_URL,
+            api_key=os.environ["OPENROUTER_API_KEY"],
+        )
+        resp = client.chat.completions.create(
+            model=model,
+            max_tokens=2048,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+        )
+        data = json.loads(resp.choices[0].message.content)
+        return {
+            "phrases": [str(p) for p in data.get("phrases", []) if str(p).strip()],
+            "labels": {int(t["id"]): str(t["label"]) for t in data.get("themes", [])},
+        }
+    except Exception as exc:  # noqa: BLE001 — never let the LLM break the pipeline
+        print(f"LLM review failed ({type(exc).__name__}: {exc}); "
+              "using algorithmic output.", file=sys.stderr)
+        return None
+
+
 def write_report(
     path: Path,
     run_dir: Path,
     coverage_rows: list[dict],
-    theme_rows: list[dict],
+    top_theme_rows: list[dict],
     jd_sentences: list[str],
     resume_sentences: list[str],
     cfg_analyze: dict,
     jobs: list[dict],
     n_jd_total: int,
+    phrases: list[str],
+    llm_note: str,
 ) -> None:
     top_jobs = cfg_analyze["report_top_n_jobs"]
-    top_themes = cfg_analyze["report_top_n_themes"]
-    top_phrases = cfg_analyze["report_top_n_phrases"]
 
     lines: list[str] = ["# Resume Gap Report", ""]
 
@@ -357,51 +457,39 @@ def write_report(
     lines += ["## 1. Best-fit jobs", ""]
     lines += ["| Job | Company | Location | Covered | Mean sim | Link |",
               "| --- | --- | --- | --- | --- | --- |"]
-    section1_text = []
     for row in coverage_rows[:top_jobs]:
         lines.append(
             f"| {row['job_title']} | {row['company']} | {row['location']} | "
             f"{row['pct_covered_at_threshold']:.0%} | {row['mean_similarity']:.2f} | "
             f"[link]({row['job_url']}) |"
         )
-        section1_text.append(f"{row['job_title']} {row['company']}")
     lines.append("")
 
     # §2 Highest-leverage themes
     lines += ["## 2. Highest-leverage themes you don't cover", ""]
-    ranked = sorted(
-        theme_rows,
-        key=lambda r: r["n_jobs"] * (1.0 - r["max_resume_similarity"]),
-        reverse=True,
-    )
-    section2_text = []
-    leverage_members: list[int] = []
-    for row in ranked[:top_themes]:
+    for row in top_theme_rows:
         members = row.get("_members", [])
         example = ""
         for m in members:
             if jd_sentences[m] != row["representative"]:
                 example = jd_sentences[m]
                 break
+        heading = row.get("label") or row["representative"]
         lines += [
-            f"### Theme {row['theme_id']} — {row['n_jobs']} jobs, "
+            f"### {heading} — {row['n_jobs']} jobs, "
             f"resume coverage {row['max_resume_similarity']:.2f}",
             "",
-            f"- **Representative:** {row['representative']}",
         ]
+        if row.get("label"):
+            lines.append(f"- **Representative JD line:** {row['representative']}")
+        else:
+            lines.append(f"- **Representative:** {row['representative']}")
         if example:
             lines.append(f"- **Example:** {example}")
         lines.append("")
-        section2_text.append(row["representative"] + " " + example)
-        leverage_members += members
 
     # §3 Phrases to consider adding
     lines += ["## 3. Top phrases to consider adding", ""]
-    leverage_text = " ".join(jd_sentences[m] for m in leverage_members) or " ".join(jd_sentences)
-    stop_tokens = _tokens(" ".join(resume_sentences))
-    stop_tokens |= _tokens(" ".join(section1_text))
-    stop_tokens |= _tokens(" ".join(section2_text))
-    phrases = extract_phrases(leverage_text, top_phrases, stop_tokens)
     if phrases:
         lines += [f"- {p}" for p in phrases]
     else:
@@ -425,6 +513,7 @@ def write_report(
         f"- Resume sentences: {len(resume_sentences)}",
         f"- Embedding model: `{cfg_analyze['embedding_model']}`",
         f"- Coverage threshold: {cfg_analyze['coverage_threshold']}",
+        f"- LLM review: {llm_note}",
         "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -501,13 +590,78 @@ def main() -> None:
     coverage_rows = write_coverage_csv(
         run_dir / "coverage.csv", job_idx, jobs, sim, analyze["coverage_threshold"]
     )
-    theme_rows = write_themes_csv(
-        run_dir / "themes.csv", jd_sentences_f, job_idx_f, jobs, jd_emb_f, sim_f,
-        analyze["kmeans_k_range"],
+
+    theme_rows = compute_themes(
+        jd_sentences_f, job_idx_f, jobs, jd_emb_f, sim_f, analyze["kmeans_k_range"]
     )
+    top_phrases = analyze["report_top_n_phrases"]
+    top_theme_rows = rank_themes(theme_rows, analyze["report_top_n_themes"])
+
+    # §3 phrase pool: sentences from the highest-leverage themes.
+    leverage_members: list[int] = []
+    for r in top_theme_rows:
+        leverage_members += r.get("_members", [])
+    leverage_text = (
+        " ".join(jd_sentences_f[m] for m in leverage_members)
+        or " ".join(jd_sentences_f)
+    )
+
+    # Optional LLM finishing pass — curate phrases + label themes. Falls back silently.
+    review = None
+    if llm_enabled(analyze):
+        theme_inputs = []
+        for r in top_theme_rows:
+            members = r.get("_members", [])
+            examples = [
+                jd_sentences_f[m] for m in members[:4]
+                if jd_sentences_f[m] != r["representative"]
+            ][:2]
+            theme_inputs.append({
+                "id": r["theme_id"],
+                "representative": r["representative"],
+                "examples": examples,
+            })
+        context = {
+            "n_jobs": len(jobs),
+            "search_term": cfg.get("search", {}).get("term", "engineering manager"),
+            "top_phrases": top_phrases,
+        }
+        review = llm_review(
+            phrase_candidates(leverage_text), theme_inputs, context,
+            analyze["llm_model"],
+        )
+
+    if review:
+        phrases = review["phrases"][:top_phrases]
+        for r in theme_rows:
+            if r["theme_id"] in review["labels"]:
+                r["label"] = review["labels"][r["theme_id"]]
+        llm_note = f"applied ({analyze['llm_model']})"
+        print(f"LLM review applied via {analyze['llm_model']}.", flush=True)
+    else:
+        section1 = " ".join(
+            f"{r['job_title']} {r['company']}"
+            for r in coverage_rows[:analyze["report_top_n_jobs"]]
+        )
+        section2 = " ".join(r["representative"] for r in top_theme_rows)
+        stop_tokens = (
+            _tokens(" ".join(resume_sentences)) | _tokens(section1) | _tokens(section2)
+        )
+        phrases = extract_phrases(leverage_text, top_phrases, stop_tokens)
+        if not analyze.get("llm_review"):
+            llm_note = "not applied (disabled in config)"
+        elif not os.environ.get("OPENROUTER_API_KEY"):
+            llm_note = "not applied (OPENROUTER_API_KEY not set)"
+            print("LLM review enabled but OPENROUTER_API_KEY not set; "
+                  "using algorithmic output.", flush=True)
+        else:
+            llm_note = "not applied (call failed — see stderr)"
+
+    write_themes_csv(run_dir / "themes.csv", theme_rows)
     write_report(
-        run_dir / "report.md", run_dir, coverage_rows, theme_rows,
+        run_dir / "report.md", run_dir, coverage_rows, top_theme_rows,
         jd_sentences_f, resume_sentences, analyze, jobs, len(jd_sentences),
+        phrases, llm_note,
     )
 
     print(f"Wrote gaps.csv, coverage.csv, themes.csv, report.md to {run_dir}")
